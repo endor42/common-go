@@ -46,7 +46,7 @@ func (s *ApiServer) RegisterHandlers() error {
 
 	// Register routes
 	for _, route := range s.Router.Routes {
-		for _, method := range route.Method {
+		for _, method := range route.Methods {
 			s.Server.Engine.Handle(method, route.Path, route.HandlerFunc)
 		}
 	}
