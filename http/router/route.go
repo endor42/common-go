@@ -3,7 +3,7 @@ package router
 import "github.com/gin-gonic/gin"
 
 type Route struct {
-	Method      []string
+	Methods     []string
 	Path        string
 	HandlerFunc gin.HandlerFunc
 }
