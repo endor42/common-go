@@ -4,17 +4,20 @@ import (
 	"net/http"
 
 	"github.com/endor42/common-go/handlers/status"
+	"github.com/endor42/common-go/http/router"
 	"github.com/endor42/common-go/http/server"
 )
 
 type ApiServer struct {
 	Server  *server.Server
 	Context *http.Server
+	Router  *router.Router
 }
 
 func NewApiServer(server *server.Server) *ApiServer {
 	return &ApiServer{
 		Server: server,
+		Router: router.NewRouter(),
 	}
 }
 
@@ -40,6 +43,13 @@ func (s *ApiServer) RegisterMiddlewares() error {
 
 func (s *ApiServer) RegisterHandlers() error {
 	s.Server.Logger.Sugar().Info("Registering handlers")
+
+	// Register routes
+	for _, route := range s.Router.Routes {
+		for _, method := range route.Method {
+			s.Server.Engine.Handle(method, route.Path, route.HandlerFunc)
+		}
+	}
 
 	s.Server.Engine.GET("/v1/status", status.GetStatus)
 	s.Server.Engine.OPTIONS("/v1/status", status.GetStatus)
