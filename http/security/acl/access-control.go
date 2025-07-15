@@ -1,7 +1,6 @@
 package acl
 
 import (
-	"fmt"
 	"log"
 	"regexp"
 
@@ -38,7 +37,6 @@ func (acl *AccessControlList) ApplyACL() gin.HandlerFunc {
 			}
 		}
 
-		fmt.Println("Matched rules:", acl.MatchedRules)
 		acl.Logger.Printf("Applying access control for %s %s", c.Request.Method, c.Request.URL.Path)
 
 		// Access control logic goes here
