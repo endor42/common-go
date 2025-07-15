@@ -5,19 +5,22 @@ import (
 
 	"github.com/endor42/common-go/handlers/status"
 	"github.com/endor42/common-go/http/router"
+	"github.com/endor42/common-go/http/security"
 	"github.com/endor42/common-go/http/server"
 )
 
 type ApiServer struct {
-	Server  *server.Server
-	Context *http.Server
-	Router  *router.Router
+	Server   *server.Server
+	Context  *http.Server
+	Router   *router.Router
+	Security *security.Security
 }
 
 func NewApiServer(server *server.Server) *ApiServer {
 	return &ApiServer{
-		Server: server,
-		Router: router.NewRouter(),
+		Server:   server,
+		Router:   router.NewRouter(),
+		Security: security.NewSecurity(),
 	}
 }
 
@@ -37,6 +40,8 @@ func (s *ApiServer) RegisterMiddlewares() error {
 	s.Server.Logger.Sugar().Info("Registering middlewares")
 
 	s.Server.Engine.Use(s.Server.Prometheus.GinHandler)
+
+	s.Server.Engine.Use(s.Security.ACL.ApplyACL())
 
 	return nil
 }
