@@ -20,7 +20,7 @@ func NewApiServer(server *server.Server) *ApiServer {
 	return &ApiServer{
 		Server:   server,
 		Router:   router.NewRouter(),
-		Security: security.NewSecurity(),
+		Security: security.NewSecurity(server.Logger),
 	}
 }
 

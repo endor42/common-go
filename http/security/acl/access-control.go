@@ -1,12 +1,12 @@
 package acl
 
 import (
-	"log"
 	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 )
 
 const (
@@ -16,14 +16,17 @@ const (
 )
 
 type AccessControlList struct {
-	Logger *log.Logger
+	Logger *zap.Logger
 	rules  []Rule
 	acl    map[string][]Rule
 }
 
-func NewAccessControl() *AccessControlList {
+func NewAccessControl(logger *zap.Logger) *AccessControlList {
+
+	logger.Sugar().Debugw("Creating new Access Control List")
+
 	return &AccessControlList{
-		Logger: log.Default(),
+		Logger: logger,
 		acl:    make(map[string][]Rule),
 		rules:  []Rule{},
 	}
@@ -31,7 +34,8 @@ func NewAccessControl() *AccessControlList {
 
 func (acl *AccessControlList) AddRule(rule Rule) {
 	acl.rules = append(acl.rules, rule)
-	acl.Logger.Printf("Added rule: %+v", rule)
+
+	acl.Logger.Sugar().Infow("Added rule", zap.Any("rule", rule))
 
 	// Regenerate the ACL rule map after adding a new rule
 	acl.generateACLRuleMap()
@@ -55,11 +59,11 @@ func (acl *AccessControlList) generateACLRuleMap() map[string][]Rule {
 				if _, exists := ruleMap[method]; exists {
 					ruleMap[method] = append(ruleMap[method], rule)
 				} else {
-					acl.Logger.Printf("Warning: Method %s not found in ACLMethods", method)
+					acl.Logger.Sugar().Warnw("Method not found in ACLMethods", zap.String("method", method))
 				}
 			}
 		}
-		acl.Logger.Printf("Rule %s added to methods: %s", rule.GetName(), strings.Join(rule.Methods, ", "))
+		acl.Logger.Sugar().Infow("Rule added to methods", zap.String("rule", rule.GetName()), zap.String("methods", strings.Join(rule.Methods, ", ")))
 	}
 
 	// Store the rule map in the ACL
@@ -72,7 +76,7 @@ func (acl *AccessControlList) ApplyACL() gin.HandlerFunc {
 	// Ensure the ACL is generated before applying it
 	return func(c *gin.Context) {
 		matchedRules := make(map[int]Rule)
-		acl.Logger.Printf("Checking access control for %s %s", c.Request.Method, c.Request.URL.Path)
+		acl.Logger.Sugar().Infow("Checking access control for request", zap.String("method", c.Request.Method), zap.String("path", c.Request.URL.Path))
 
 		for _, rule := range acl.acl[c.Request.Method] {
 			re := regexp.MustCompile(rule.Path)
@@ -80,13 +84,13 @@ func (acl *AccessControlList) ApplyACL() gin.HandlerFunc {
 			matched := re.MatchString(c.Request.URL.Path)
 
 			if !matched {
-				acl.Logger.Printf("Rule %s does not match request: %s %s", rule.GetNameForMethod(c.Request.Method), c.Request.Method, c.Request.URL.Path)
+				acl.Logger.Sugar().Infow("Rule does not match request", zap.String("rule", rule.GetNameForMethod(c.Request.Method)), zap.String("method", c.Request.Method), zap.String("path", c.Request.URL.Path))
 				continue
 			}
 
 			score := len(rule.Path) + BasePoints // Use the length of the path as a score for matching
 
-			acl.Logger.Printf("Matched request path to the Rule: %s", rule.GetNameForMethod(c.Request.Method))
+			acl.Logger.Sugar().Infow("Matched request path to the Rule", zap.String("rule", rule.GetNameForMethod(c.Request.Method)), zap.String("method", c.Request.Method), zap.String("path", c.Request.URL.Path))
 
 			if slices.Contains(rule.Methods, c.Request.Method) {
 				score += MethodPoints // Increase score if the method matches
@@ -104,7 +108,7 @@ func (acl *AccessControlList) ApplyACL() gin.HandlerFunc {
 
 func (acl *AccessControlList) Vote(matchedRules map[int]Rule) Rule {
 	if len(matchedRules) == 0 {
-		acl.Logger.Printf("No matching rules found")
+		acl.Logger.Sugar().Infow("No matching rules found")
 		return Rule{}
 	}
 
@@ -118,7 +122,7 @@ func (acl *AccessControlList) Vote(matchedRules map[int]Rule) Rule {
 		}
 	}
 
-	acl.Logger.Printf("Selected rule: %s with score: %d", selectedRule.GetName(), highestScore)
+	acl.Logger.Sugar().Infow("Selected rule", zap.String("rule", selectedRule.GetName()), zap.Int("score", highestScore))
 
 	return selectedRule
 }

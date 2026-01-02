@@ -18,7 +18,7 @@ type Server struct {
 
 func NewServer(config *Config, logger *zap.Logger, prom *metrics.PrometheusMiddleware) (*Server, error) {
 
-	logger.Sugar().Debugw("Creating new Http Server with congig:", zap.Any("config", config))
+	logger.Sugar().Debugw("Creating new Http Server with config:", zap.Any("config", config))
 
 	srv := &Server{
 		Engine:     gin.Default(),

@@ -3,6 +3,7 @@ package security
 import (
 	"github.com/endor42/common-go/http/security/acl"
 	"github.com/endor42/common-go/http/security/firewall"
+	"go.uber.org/zap"
 )
 
 type Security struct {
@@ -10,9 +11,9 @@ type Security struct {
 	Firewall *firewall.Firewall
 }
 
-func NewSecurity() *Security {
+func NewSecurity(logger *zap.Logger) *Security {
 	return &Security{
-		ACL:      acl.NewAccessControl(),
+		ACL:      acl.NewAccessControl(logger),
 		Firewall: firewall.NewFirewall(),
 	}
 }
