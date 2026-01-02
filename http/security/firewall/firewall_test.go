@@ -12,7 +12,7 @@ import (
 
 func TestNewFirewall(t *testing.T) {
 	logger := zap.NewNop()
-	fw := NewFirewall(logger)
+	fw := NewFirewall("test-firewall", logger)
 
 	if fw == nil {
 		t.Fatal("Expected Firewall to be created, got nil")
@@ -21,11 +21,178 @@ func TestNewFirewall(t *testing.T) {
 	if fw.Logger != logger {
 		t.Error("Expected logger to be set")
 	}
+
+	if fw.Name != "test-firewall" {
+		t.Errorf("Expected name to be 'test-firewall', got %s", fw.Name)
+	}
+
+	if fw.Weight != DefaultWeight {
+		t.Errorf("Expected default weight %d, got %d", DefaultWeight, fw.Weight)
+	}
+}
+
+func TestNewFirewallWithWeight(t *testing.T) {
+	logger := zap.NewNop()
+	fw := NewFirewallWithWeight("weighted-firewall", 10, logger)
+
+	if fw == nil {
+		t.Fatal("Expected Firewall to be created, got nil")
+	}
+
+	if fw.Name != "weighted-firewall" {
+		t.Errorf("Expected name to be 'weighted-firewall', got %s", fw.Name)
+	}
+
+	if fw.Weight != 10 {
+		t.Errorf("Expected weight 10, got %d", fw.Weight)
+	}
+}
+
+func TestNewFirewallWithNegativeWeight(t *testing.T) {
+	logger := zap.NewNop()
+	fw := NewFirewallWithWeight("high-priority", -100, logger)
+
+	if fw.Weight != -100 {
+		t.Errorf("Expected weight -100, got %d", fw.Weight)
+	}
+}
+
+func TestNewFirewallWithPattern(t *testing.T) {
+	logger := zap.NewNop()
+	fw, err := NewFirewallWithPattern("api-firewall", "^/api/", logger)
+
+	if err != nil {
+		t.Fatalf("Expected no error, got %v", err)
+	}
+
+	if fw == nil {
+		t.Fatal("Expected firewall to be created")
+	}
+
+	if fw.Name != "api-firewall" {
+		t.Errorf("Expected name 'api-firewall', got %s", fw.Name)
+	}
+
+	if fw.Pattern != "^/api/" {
+		t.Errorf("Expected pattern '^/api/', got %s", fw.Pattern)
+	}
+
+	if fw.Weight != DefaultWeight {
+		t.Errorf("Expected default weight %d, got %d", DefaultWeight, fw.Weight)
+	}
+}
+
+func TestNewFirewallWithWeightAndPattern(t *testing.T) {
+	logger := zap.NewNop()
+	fw, err := NewFirewallWithWeightAndPattern("admin-firewall", -50, "^/admin/", logger)
+
+	if err != nil {
+		t.Fatalf("Expected no error, got %v", err)
+	}
+
+	if fw.Name != "admin-firewall" {
+		t.Errorf("Expected name 'admin-firewall', got %s", fw.Name)
+	}
+
+	if fw.Pattern != "^/admin/" {
+		t.Errorf("Expected pattern '^/admin/', got %s", fw.Pattern)
+	}
+
+	if fw.Weight != -50 {
+		t.Errorf("Expected weight -50, got %d", fw.Weight)
+	}
+}
+
+func TestNewFirewallWithInvalidPattern(t *testing.T) {
+	logger := zap.NewNop()
+	_, err := NewFirewallWithPattern("bad-firewall", "[invalid(", logger)
+
+	if err == nil {
+		t.Error("Expected error for invalid regex pattern")
+	}
+}
+
+func TestSetPattern(t *testing.T) {
+	logger := zap.NewNop()
+	fw := NewFirewall("test-firewall", logger)
+
+	err := fw.SetPattern("^/api/")
+	if err != nil {
+		t.Fatalf("Expected no error, got %v", err)
+	}
+
+	if fw.Pattern != "^/api/" {
+		t.Errorf("Expected pattern '^/api/', got %s", fw.Pattern)
+	}
+}
+
+func TestSetPatternInvalid(t *testing.T) {
+	logger := zap.NewNop()
+	fw := NewFirewall("test-firewall", logger)
+
+	err := fw.SetPattern("[invalid(")
+	if err == nil {
+		t.Error("Expected error for invalid regex pattern")
+	}
+}
+
+func TestSetPatternEmpty(t *testing.T) {
+	logger := zap.NewNop()
+	fw, _ := NewFirewallWithPattern("test-firewall", "^/api/", logger)
+
+	err := fw.SetPattern("")
+	if err != nil {
+		t.Fatalf("Expected no error, got %v", err)
+	}
+
+	if fw.Pattern != "" {
+		t.Errorf("Expected empty pattern, got %s", fw.Pattern)
+	}
+}
+
+func TestMatchesPath(t *testing.T) {
+	logger := zap.NewNop()
+
+	tests := []struct {
+		name     string
+		pattern  string
+		path     string
+		expected bool
+	}{
+		{"Exact match", "^/api/users$", "/api/users", true},
+		{"Prefix match", "^/api/", "/api/users", true},
+		{"No match", "^/api/", "/admin/users", false},
+		{"Complex pattern", "^/api/v[0-9]+/users$", "/api/v1/users", true},
+		{"Complex no match", "^/api/v[0-9]+/users$", "/api/users", false},
+		{"Empty pattern matches all", "", "/any/path", true},
+		{"Empty pattern matches all 2", "", "/another/path", true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var fw *Firewall
+			var err error
+
+			if tt.pattern == "" {
+				fw = NewFirewall("test-firewall", logger)
+			} else {
+				fw, err = NewFirewallWithPattern("test-firewall", tt.pattern, logger)
+				if err != nil {
+					t.Fatalf("Failed to create firewall: %v", err)
+				}
+			}
+
+			result := fw.MatchesPath(tt.path)
+			if result != tt.expected {
+				t.Errorf("Expected MatchesPath(%s) to be %v, got %v", tt.path, tt.expected, result)
+			}
+		})
+	}
 }
 
 func TestApplyFirewallWithoutACLRule(t *testing.T) {
 	logger := zap.NewNop()
-	fw := NewFirewall(logger)
+	fw := NewFirewall("test-firewall", logger)
 
 	// Create a test Gin context
 	gin.SetMode(gin.TestMode)
@@ -48,7 +215,7 @@ func TestApplyFirewallWithoutACLRule(t *testing.T) {
 
 func TestApplyFirewallWithACLRule(t *testing.T) {
 	logger := zap.NewNop()
-	fw := NewFirewall(logger)
+	fw := NewFirewall("auth-firewall", logger)
 
 	// Create a test Gin context
 	gin.SetMode(gin.TestMode)
@@ -79,7 +246,7 @@ func TestApplyFirewallWithACLRule(t *testing.T) {
 
 func TestApplyFirewallWithUnauthenticatedRule(t *testing.T) {
 	logger := zap.NewNop()
-	fw := NewFirewall(logger)
+	fw := NewFirewall("public-firewall", logger)
 
 	// Create a test Gin context
 	gin.SetMode(gin.TestMode)
@@ -110,7 +277,7 @@ func TestApplyFirewallWithUnauthenticatedRule(t *testing.T) {
 
 func TestApplyFirewallWithInvalidRuleType(t *testing.T) {
 	logger := zap.NewNop()
-	fw := NewFirewall(logger)
+	fw := NewFirewall("test-firewall", logger)
 
 	// Create a test Gin context
 	gin.SetMode(gin.TestMode)
@@ -137,7 +304,7 @@ func TestApplyFirewallWithInvalidRuleType(t *testing.T) {
 func TestApplyFirewallIntegrationWithACL(t *testing.T) {
 	logger := zap.NewNop()
 	aclInstance := acl.NewAccessControl(logger)
-	fw := NewFirewall(logger)
+	fw := NewFirewall("integration-firewall", logger)
 
 	// Add a rule to ACL
 	rule := acl.Rule{
