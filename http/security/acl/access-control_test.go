@@ -408,3 +408,80 @@ func TestGenerateACLRuleMapWithInvalidMethod(t *testing.T) {
 		}
 	}
 }
+
+func TestApplyACLStoresRuleInContext(t *testing.T) {
+	logger := zap.NewNop()
+	acl := NewAccessControl(logger)
+
+	// Add a rule
+	rule := Rule{
+		Path:            "^/api/users$",
+		Methods:         []string{"GET"},
+		IsAuthenticated: true,
+	}
+	acl.AddRule(rule)
+
+	// Create a test Gin context
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+
+	// Create a test request
+	req, _ := http.NewRequest("GET", "/api/users", nil)
+	c.Request = req
+
+	// Apply the ACL middleware
+	middleware := acl.ApplyACL()
+	middleware(c)
+
+	// Check if the rule was stored in the context
+	ruleValue, exists := c.Get(SelectedRuleKey)
+	if !exists {
+		t.Fatal("Expected selected rule to be stored in context")
+	}
+
+	selectedRule, ok := ruleValue.(Rule)
+	if !ok {
+		t.Fatal("Expected context value to be of type Rule")
+	}
+
+	if selectedRule.Path != "^/api/users$" {
+		t.Errorf("Expected path to be ^/api/users$, got %s", selectedRule.Path)
+	}
+
+	if !selectedRule.IsAuthenticated {
+		t.Error("Expected IsAuthenticated to be true")
+	}
+}
+
+func TestApplyACLNoRuleStoredWhenNoMatch(t *testing.T) {
+	logger := zap.NewNop()
+	acl := NewAccessControl(logger)
+
+	// Add a rule
+	rule := Rule{
+		Path:            "^/api/users$",
+		Methods:         []string{"GET"},
+		IsAuthenticated: true,
+	}
+	acl.AddRule(rule)
+
+	// Create a test Gin context
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+
+	// Create a test request that doesn't match
+	req, _ := http.NewRequest("GET", "/api/posts", nil)
+	c.Request = req
+
+	// Apply the ACL middleware
+	middleware := acl.ApplyACL()
+	middleware(c)
+
+	// Check that no rule was stored in the context
+	_, exists := c.Get(SelectedRuleKey)
+	if exists {
+		t.Error("Expected no rule to be stored in context when no match")
+	}
+}

@@ -42,6 +42,7 @@ func (s *ApiServer) RegisterMiddlewares() error {
 	s.Server.Engine.Use(s.Server.Prometheus.GinHandler)
 
 	s.Server.Engine.Use(s.Security.ACL.ApplyACL())
+	s.Server.Engine.Use(s.Security.Firewall.ApplyFirewall())
 
 	return nil
 }
