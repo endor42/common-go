@@ -14,6 +14,6 @@ type Security struct {
 func NewSecurity(logger *zap.Logger) *Security {
 	return &Security{
 		ACL:      acl.NewAccessControl(logger),
-		Firewall: firewall.NewFirewall(),
+		Firewall: firewall.NewFirewall(logger),
 	}
 }
