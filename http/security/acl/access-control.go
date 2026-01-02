@@ -115,8 +115,12 @@ func (acl *AccessControlList) Vote(matchedRules map[int]Rule) Rule {
 	// Find the highest score rule
 	highestScore := 0
 	var selectedRule Rule
+
+	acl.Logger.Sugar().Debugw("Voter is evaluating matched rules")
 	for score, rule := range matchedRules {
+		acl.Logger.Sugar().Debugw("Voter is evaluating rule", zap.String("rule", rule.GetName()), zap.Int("score", score))
 		if score > highestScore {
+			acl.Logger.Sugar().Debugw("Voter is selecting rule", zap.String("rule", rule.GetName()), zap.Int("score", score))
 			highestScore = score
 			selectedRule = rule
 		}
