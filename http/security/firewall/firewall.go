@@ -4,6 +4,7 @@ import (
 	"regexp"
 
 	"github.com/endor42/common-go/http/security/acl"
+	"github.com/endor42/common-go/http/security/authenticator"
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 )
@@ -14,30 +15,33 @@ const (
 )
 
 type Firewall struct {
-	Name    string
-	Weight  int
-	Pattern string         // Optional regex pattern to match request path
-	regex   *regexp.Regexp // Compiled regex pattern
-	Logger  *zap.Logger
+	Name           string
+	Weight         int
+	Pattern        string                        // Optional regex pattern to match request path
+	regex          *regexp.Regexp                // Compiled regex pattern
+	Authenticators []authenticator.Authenticator // List of authenticators for this firewall
+	Logger         *zap.Logger
 }
 
 func NewFirewall(name string, logger *zap.Logger) *Firewall {
 	return &Firewall{
-		Name:    name,
-		Weight:  DefaultWeight,
-		Pattern: "", // Empty pattern matches all requests
-		regex:   nil,
-		Logger:  logger,
+		Name:           name,
+		Weight:         DefaultWeight,
+		Pattern:        "", // Empty pattern matches all requests
+		regex:          nil,
+		Authenticators: []authenticator.Authenticator{},
+		Logger:         logger,
 	}
 }
 
 func NewFirewallWithWeight(name string, weight int, logger *zap.Logger) *Firewall {
 	return &Firewall{
-		Name:    name,
-		Weight:  weight,
-		Pattern: "",
-		regex:   nil,
-		Logger:  logger,
+		Name:           name,
+		Weight:         weight,
+		Pattern:        "",
+		regex:          nil,
+		Authenticators: []authenticator.Authenticator{},
+		Logger:         logger,
 	}
 }
 
@@ -48,11 +52,12 @@ func NewFirewallWithPattern(name string, pattern string, logger *zap.Logger) (*F
 	}
 
 	return &Firewall{
-		Name:    name,
-		Weight:  DefaultWeight,
-		Pattern: pattern,
-		regex:   regex,
-		Logger:  logger,
+		Name:           name,
+		Weight:         DefaultWeight,
+		Pattern:        pattern,
+		regex:          regex,
+		Authenticators: []authenticator.Authenticator{},
+		Logger:         logger,
 	}, nil
 }
 
@@ -63,11 +68,12 @@ func NewFirewallWithWeightAndPattern(name string, weight int, pattern string, lo
 	}
 
 	return &Firewall{
-		Name:    name,
-		Weight:  weight,
-		Pattern: pattern,
-		regex:   regex,
-		Logger:  logger,
+		Name:           name,
+		Weight:         weight,
+		Pattern:        pattern,
+		regex:          regex,
+		Authenticators: []authenticator.Authenticator{},
+		Logger:         logger,
 	}, nil
 }
 
@@ -96,6 +102,18 @@ func (f *Firewall) MatchesPath(path string) bool {
 		return true // No pattern means match all
 	}
 	return f.regex.MatchString(path)
+}
+
+// AddAuthenticator adds an authenticator to the firewall
+func (f *Firewall) AddAuthenticator(auth authenticator.Authenticator) {
+	f.Authenticators = append(f.Authenticators, auth)
+	f.Logger.Sugar().Infow("Added authenticator to firewall",
+		zap.String("firewall", f.Name))
+}
+
+// GetAuthenticators returns all authenticators for this firewall
+func (f *Firewall) GetAuthenticators() []authenticator.Authenticator {
+	return f.Authenticators
 }
 
 func (f *Firewall) ApplyFirewall() gin.HandlerFunc {
