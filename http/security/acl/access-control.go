@@ -13,6 +13,8 @@ const (
 	ACLMethods   = "GET, POST, PUT, DELETE, PATCH, OPTIONS, HEAD"
 	BasePoints   = 2
 	MethodPoints = 1
+	// Context key for storing the selected ACL rule
+	SelectedRuleKey = "acl:selected_rule"
 )
 
 type AccessControlList struct {
@@ -99,7 +101,13 @@ func (acl *AccessControlList) ApplyACL() gin.HandlerFunc {
 			matchedRules[score] = rule
 		}
 
-		acl.Vote(matchedRules)
+		selectedRule := acl.Vote(matchedRules)
+
+		// Store the selected rule in the context for downstream middleware (e.g., Firewall)
+		if selectedRule.Path != "" {
+			c.Set(SelectedRuleKey, selectedRule)
+			acl.Logger.Sugar().Infow("Stored selected rule in context", zap.String("rule", selectedRule.GetName()))
+		}
 
 		// Access control logic goes here
 		c.Next()
