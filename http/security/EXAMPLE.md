@@ -18,9 +18,13 @@ The security framework consists of three main components:
    - Stores the selected rule in the Gin context using `acl.SelectedRuleKey`
 
 2. **Firewall Middleware** runs second and:
-   - Retrieves the ACL rule from context
-   - Checks if authentication is required (`IsAuthenticated: true`)
-   - If required, calls `AuthenticationManager.Authenticate()`
+   - **First checks `Firewall.Security`**:
+     - If `Security = false` → Skip all authentication (for public assets, etc.)
+     - If `Security = true` (default) → Continue to ACL rule check
+   - **Then checks ACL rule** (if Security is enabled):
+     - If `IsAuthenticated = false` → Skip authentication (manual override)
+     - If `IsAuthenticated = true` (default) → Perform authentication
+   - Calls `AuthenticationManager.Authenticate()` if authentication is required
    - Returns 401 if authentication fails
    - Stores authenticated user in context if successful
    - Continues to handler if authentication succeeds or is not required
@@ -158,6 +162,75 @@ curl -X POST -H "Authorization: Bearer admin-token-123" http://localhost:8080/ap
 ```
 
 ## Advanced Configuration
+
+### Disabling Security for Public Paths
+
+You can disable security entirely for specific path patterns (e.g., `/public/**`, `/assets/**`) by setting `Security = false` on the firewall:
+
+```go
+package main
+
+import (
+	"github.com/endor42/common-go/http/security/firewall"
+	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
+)
+
+func main() {
+	logger, _ := zap.NewProduction()
+
+	// Create firewall for public assets with security disabled
+	publicFirewall, _ := firewall.NewFirewallWithWeightAndPattern(
+		"public-firewall",
+		-100, // High priority
+		"^/public/",
+		logger,
+	)
+	publicFirewall.SetSecurity(false) // Disable all security checks
+
+	// Create firewall for static assets with security disabled
+	assetsFirewall, _ := firewall.NewFirewallWithWeightAndPattern(
+		"assets-firewall",
+		-90,
+		"^/assets/",
+		logger,
+	)
+	assetsFirewall.SetSecurity(false) // Disable all security checks
+
+	// Create firewall for API with security enabled (default)
+	apiFirewall, _ := firewall.NewFirewallWithPattern("api-firewall", "^/api/", logger)
+	// apiFirewall.SetAuthenticationManager(authManager) // Set auth manager for protected routes
+
+	// Setup Gin router
+	router := gin.Default()
+
+	// Apply firewalls
+	router.Use(publicFirewall.ApplyFirewall())
+	router.Use(assetsFirewall.ApplyFirewall())
+	router.Use(apiFirewall.ApplyFirewall())
+
+	// Define routes
+	router.GET("/public/info", func(c *gin.Context) {
+		c.JSON(200, gin.H{"message": "Public - no security checks"})
+	})
+
+	router.GET("/assets/logo.png", func(c *gin.Context) {
+		c.JSON(200, gin.H{"message": "Asset - no security checks"})
+	})
+
+	router.GET("/api/users", func(c *gin.Context) {
+		c.JSON(200, gin.H{"message": "API - security checks applied"})
+	})
+
+	router.Run(":8080")
+}
+```
+
+**Security Control Levels:**
+
+1. **Firewall.Security = false** → Skip all authentication (for `/public/**`, `/assets/**`)
+2. **Firewall.Security = true** (default) + **ACLRule.IsAuthenticated = false** → Skip authentication (manual override)
+3. **Firewall.Security = true** (default) + **ACLRule.IsAuthenticated = true** (default) → Perform authentication
 
 ### Multiple Firewalls with Patterns
 

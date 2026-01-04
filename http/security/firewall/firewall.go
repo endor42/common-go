@@ -19,6 +19,7 @@ type Firewall struct {
 	Weight                int
 	Pattern               string                               // Optional regex pattern to match request path
 	regex                 *regexp.Regexp                       // Compiled regex pattern
+	Security              bool                                 // Whether to apply security checks (default: true)
 	AuthenticationManager *authenticator.AuthenticationManager // Authentication manager for this firewall
 	Logger                *zap.Logger
 }
@@ -29,7 +30,8 @@ func NewFirewall(name string, logger *zap.Logger) *Firewall {
 		Weight:                DefaultWeight,
 		Pattern:               "", // Empty pattern matches all requests
 		regex:                 nil,
-		AuthenticationManager: nil, // No authentication manager by default
+		Security:              true, // Security enabled by default
+		AuthenticationManager: nil,  // No authentication manager by default
 		Logger:                logger,
 	}
 }
@@ -40,6 +42,7 @@ func NewFirewallWithWeight(name string, weight int, logger *zap.Logger) *Firewal
 		Weight:                weight,
 		Pattern:               "",
 		regex:                 nil,
+		Security:              true, // Security enabled by default
 		AuthenticationManager: nil,
 		Logger:                logger,
 	}
@@ -56,6 +59,7 @@ func NewFirewallWithPattern(name string, pattern string, logger *zap.Logger) (*F
 		Weight:                DefaultWeight,
 		Pattern:               pattern,
 		regex:                 regex,
+		Security:              true, // Security enabled by default
 		AuthenticationManager: nil,
 		Logger:                logger,
 	}, nil
@@ -72,6 +76,7 @@ func NewFirewallWithWeightAndPattern(name string, weight int, pattern string, lo
 		Weight:                weight,
 		Pattern:               pattern,
 		regex:                 regex,
+		Security:              true, // Security enabled by default
 		AuthenticationManager: nil,
 		Logger:                logger,
 	}, nil
@@ -116,13 +121,35 @@ func (f *Firewall) GetAuthenticationManager() *authenticator.AuthenticationManag
 	return f.AuthenticationManager
 }
 
+// SetSecurity sets whether security checks should be applied by this firewall
+func (f *Firewall) SetSecurity(enabled bool) {
+	f.Security = enabled
+	f.Logger.Sugar().Infow("Set security for firewall",
+		zap.String("firewall", f.Name),
+		zap.Bool("enabled", enabled))
+}
+
+// GetSecurity returns whether security checks are enabled for this firewall
+func (f *Firewall) GetSecurity() bool {
+	return f.Security
+}
+
 func (f *Firewall) ApplyFirewall() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		f.Logger.Sugar().Infow("Checking firewall for request",
 			zap.String("firewall", f.Name),
 			zap.Int("weight", f.Weight),
+			zap.Bool("security", f.Security),
 			zap.String("method", c.Request.Method),
 			zap.String("path", c.Request.URL.Path))
+
+		// Check if security is disabled for this firewall
+		if !f.Security {
+			f.Logger.Sugar().Infow("Security disabled for this firewall, skipping authentication",
+				zap.String("firewall", f.Name))
+			c.Next()
+			return
+		}
 
 		// Retrieve the selected ACL rule from context
 		if ruleValue, exists := c.Get(acl.SelectedRuleKey); exists {
@@ -134,7 +161,7 @@ func (f *Firewall) ApplyFirewall() gin.HandlerFunc {
 					zap.Bool("isAuthenticated", selectedRule.IsAuthenticated),
 					zap.Strings("methods", selectedRule.Methods))
 
-				// Check if authentication is required
+				// Check if authentication is required by the ACL rule
 				if selectedRule.IsAuthenticated {
 					f.Logger.Sugar().Infow("Rule requires authentication",
 						zap.String("firewall", f.Name),
@@ -160,6 +187,10 @@ func (f *Firewall) ApplyFirewall() gin.HandlerFunc {
 					}
 
 					f.Logger.Sugar().Infow("Authentication successful",
+						zap.String("firewall", f.Name),
+						zap.String("rule", selectedRule.GetName()))
+				} else {
+					f.Logger.Sugar().Infow("Rule does not require authentication, skipping",
 						zap.String("firewall", f.Name),
 						zap.String("rule", selectedRule.GetName()))
 				}

@@ -476,3 +476,170 @@ func TestApplyFirewallIntegrationWithACL(t *testing.T) {
 		t.Errorf("Expected user identifier to be 'admin', got %s", u.GetUserIdentifier())
 	}
 }
+
+// TestSecurityPropertyDefaultValue tests that Security is true by default
+func TestSecurityPropertyDefaultValue(t *testing.T) {
+	logger := zap.NewNop()
+	fw := NewFirewall("test-firewall", logger)
+
+	if !fw.Security {
+		t.Error("Expected Security to be true by default")
+	}
+
+	if !fw.GetSecurity() {
+		t.Error("Expected GetSecurity() to return true by default")
+	}
+}
+
+// TestSetSecurity tests the SetSecurity method
+func TestSetSecurity(t *testing.T) {
+	logger := zap.NewNop()
+	fw := NewFirewall("test-firewall", logger)
+
+	// Initially true
+	if !fw.GetSecurity() {
+		t.Error("Expected Security to be true by default")
+	}
+
+	// Disable security
+	fw.SetSecurity(false)
+	if fw.GetSecurity() {
+		t.Error("Expected Security to be false after SetSecurity(false)")
+	}
+
+	// Re-enable security
+	fw.SetSecurity(true)
+	if !fw.GetSecurity() {
+		t.Error("Expected Security to be true after SetSecurity(true)")
+	}
+}
+
+// TestApplyFirewallWithSecurityDisabled tests that authentication is skipped when Security is false
+func TestApplyFirewallWithSecurityDisabled(t *testing.T) {
+	logger := zap.NewNop()
+	fw := NewFirewall("test-firewall", logger)
+
+	// Disable security
+	fw.SetSecurity(false)
+
+	// Create ACL rule that requires authentication
+	rule := acl.Rule{
+		Path:            "^/api/users",
+		Methods:         []string{"GET"},
+		IsAuthenticated: true, // Authentication required
+	}
+
+	// Setup Gin context
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest("GET", "/api/users", nil)
+
+	// Store ACL rule in context
+	c.Set(acl.SelectedRuleKey, rule)
+
+	// Apply firewall (should skip authentication because Security is false)
+	handler := fw.ApplyFirewall()
+	handler(c)
+
+	// Verify request was not aborted (no authentication was performed)
+	if c.IsAborted() {
+		t.Error("Expected request to not be aborted when Security is disabled")
+	}
+
+	// Verify no user was stored in context (authentication was skipped)
+	if _, exists := c.Get("user"); exists {
+		t.Error("Expected no user in context when Security is disabled")
+	}
+}
+
+// TestApplyFirewallWithSecurityEnabledAndAuthRequired tests authentication when Security is true
+func TestApplyFirewallWithSecurityEnabledAndAuthRequired(t *testing.T) {
+	logger := zap.NewNop()
+
+	// Create user provider
+	userProvider := user.NewInMemoryUserProvider()
+	userProvider.CreateUser("admin", "token-123", []string{"ROLE_ADMIN"}, true)
+
+	// Create authentication manager
+	authManager := authenticator.NewAuthenticationManager(userProvider, logger)
+	authManager.AddAuthenticator(bearer.NewBearerTokenAuthenticator(logger))
+
+	// Create firewall with security enabled (default)
+	fw := NewFirewall("test-firewall", logger)
+	fw.SetAuthenticationManager(authManager)
+
+	// Create ACL rule that requires authentication
+	rule := acl.Rule{
+		Path:            "^/api/users",
+		Methods:         []string{"GET"},
+		IsAuthenticated: true,
+	}
+
+	// Setup Gin context with valid token
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest("GET", "/api/users", nil)
+	c.Request.Header.Set("Authorization", "Bearer token-123")
+
+	// Store ACL rule in context
+	c.Set(acl.SelectedRuleKey, rule)
+
+	// Apply firewall (should perform authentication)
+	handler := fw.ApplyFirewall()
+	handler(c)
+
+	// Verify request was not aborted (authentication succeeded)
+	if c.IsAborted() {
+		t.Error("Expected request to not be aborted with valid credentials")
+	}
+
+	// Verify user was stored in context
+	if userValue, exists := c.Get("user"); !exists {
+		t.Error("Expected user to be stored in context after successful authentication")
+	} else if u, ok := userValue.(user.UserInterface); !ok {
+		t.Error("Expected user in context to be of type UserInterface")
+	} else if u.GetUserIdentifier() != "admin" {
+		t.Errorf("Expected user identifier to be 'admin', got %s", u.GetUserIdentifier())
+	}
+}
+
+// TestApplyFirewallWithSecurityEnabledButACLDoesNotRequireAuth tests that authentication is skipped when ACL rule doesn't require it
+func TestApplyFirewallWithSecurityEnabledButACLDoesNotRequireAuth(t *testing.T) {
+	logger := zap.NewNop()
+	fw := NewFirewall("test-firewall", logger)
+
+	// Security is enabled by default, but we don't set an authentication manager
+	// This is OK because the ACL rule doesn't require authentication
+
+	// Create ACL rule that does NOT require authentication
+	rule := acl.Rule{
+		Path:            "^/api/public",
+		Methods:         []string{"GET"},
+		IsAuthenticated: false, // No authentication required
+	}
+
+	// Setup Gin context without any token
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest("GET", "/api/public", nil)
+
+	// Store ACL rule in context
+	c.Set(acl.SelectedRuleKey, rule)
+
+	// Apply firewall (should skip authentication because ACL rule doesn't require it)
+	handler := fw.ApplyFirewall()
+	handler(c)
+
+	// Verify request was not aborted
+	if c.IsAborted() {
+		t.Error("Expected request to not be aborted when ACL rule doesn't require authentication")
+	}
+
+	// Verify no user was stored in context (authentication was skipped)
+	if _, exists := c.Get("user"); exists {
+		t.Error("Expected no user in context when authentication is not required")
+	}
+}
