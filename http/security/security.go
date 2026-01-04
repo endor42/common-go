@@ -36,8 +36,7 @@ func (s *Security) RegisterFirewall(fw *firewall.Firewall) {
 // AddFirewall adds a firewall with default weight (0)
 func (s *Security) AddFirewall(name string) *firewall.Firewall {
 	fw := firewall.NewFirewall(name, s.Logger)
-	s.Firewalls = append(s.Firewalls, fw)
-	s.Logger.Sugar().Infow("Added firewall", zap.String("name", name), zap.Int("weight", firewall.DefaultWeight))
+	s.RegisterFirewall(fw)
 	return fw
 }
 
@@ -45,8 +44,7 @@ func (s *Security) AddFirewall(name string) *firewall.Firewall {
 // Lower weights execute first (can be negative for high priority)
 func (s *Security) AddFirewallWithWeight(name string, weight int) *firewall.Firewall {
 	fw := firewall.NewFirewallWithWeight(name, weight, s.Logger)
-	s.Firewalls = append(s.Firewalls, fw)
-	s.Logger.Sugar().Infow("Added firewall with weight", zap.String("name", name), zap.Int("weight", weight))
+	s.RegisterFirewall(fw)
 	return fw
 }
 
@@ -56,11 +54,7 @@ func (s *Security) AddFirewallWithPattern(name string, pattern string) (*firewal
 	if err != nil {
 		return nil, err
 	}
-	s.Firewalls = append(s.Firewalls, fw)
-	s.Logger.Sugar().Infow("Added firewall with pattern",
-		zap.String("name", name),
-		zap.Int("weight", firewall.DefaultWeight),
-		zap.String("pattern", pattern))
+	s.RegisterFirewall(fw)
 	return fw, nil
 }
 
@@ -70,11 +64,7 @@ func (s *Security) AddFirewallWithWeightAndPattern(name string, weight int, patt
 	if err != nil {
 		return nil, err
 	}
-	s.Firewalls = append(s.Firewalls, fw)
-	s.Logger.Sugar().Infow("Added firewall with weight and pattern",
-		zap.String("name", name),
-		zap.Int("weight", weight),
-		zap.String("pattern", pattern))
+	s.RegisterFirewall(fw)
 	return fw, nil
 }
 
