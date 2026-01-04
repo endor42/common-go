@@ -1,6 +1,14 @@
-# ACL and Pattern-Based Firewalls Integration Example
+# Complete Security Framework Example
 
-This document demonstrates how the ACL (Access Control List) and pattern-based Firewall middleware work together.
+This example demonstrates how to use the complete security framework with ACL, Firewall, and Authentication.
+
+## Overview
+
+The security framework consists of three main components:
+
+1. **ACL (Access Control List)** - Defines which paths require authentication
+2. **Firewall** - Enforces authentication based on ACL rules
+3. **Authentication Manager** - Handles the authentication process using various strategies
 
 ## How It Works
 
@@ -9,85 +17,149 @@ This document demonstrates how the ACL (Access Control List) and pattern-based F
    - Selects the best matching rule using the Vote algorithm
    - Stores the selected rule in the Gin context using `acl.SelectedRuleKey`
 
-2. **Firewall Selector Middleware** runs second and:
-   - Evaluates all firewalls in weight order (lowest to highest)
-   - Checks each firewall's pattern against the request path
-   - Selects the **first matching firewall** (first match wins)
-   - Falls back to the **first catch-all firewall** if no patterns match
-   - Executes only the selected firewall
-   - The selected firewall retrieves the ACL rule from context
-   - Makes security decisions based on the rule properties (e.g., `IsAuthenticated`)
+2. **Firewall Middleware** runs second and:
+   - Retrieves the ACL rule from context
+   - Checks if authentication is required (`IsAuthenticated: true`)
+   - If required, calls `AuthenticationManager.Authenticate()`
+   - Returns 401 if authentication fails
+   - Stores authenticated user in context if successful
+   - Continues to handler if authentication succeeds or is not required
 
-## Code Example - Single Firewall
+## Complete Example with Authentication
 
 ```go
 package main
 
 import (
-    "github.com/endor42/common-go/http/security"
-    "github.com/endor42/common-go/http/security/acl"
-    "github.com/gin-gonic/gin"
-    "go.uber.org/zap"
+	"github.com/endor42/common-go/http/security"
+	"github.com/endor42/common-go/http/security/acl"
+	"github.com/endor42/common-go/http/security/authenticator"
+	"github.com/endor42/common-go/http/security/authenticator/bearer"
+	"github.com/endor42/common-go/http/security/firewall"
+	"github.com/endor42/common-go/http/security/user"
+	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 )
 
 func main() {
-    logger, _ := zap.NewProduction()
+	// Initialize logger
+	logger, _ := zap.NewProduction()
+	defer logger.Sync()
 
-    // Create Security instance (includes ACL and Firewalls)
-    sec := security.NewSecurity(logger)
+	// Step 1: Create User Provider and add users
+	userProvider := user.NewInMemoryUserProvider()
+	userProvider.CreateUser("admin", "admin-token-123", []string{"ROLE_ADMIN"}, true)
+	userProvider.CreateUser("user", "user-token-456", []string{"ROLE_USER"}, true)
 
-    // Add a single firewall with default weight (0)
-    sec.AddFirewall("auth-firewall")
+	// Step 2: Create Authentication Manager
+	authManager := authenticator.NewAuthenticationManager(userProvider, logger)
+	authManager.AddAuthenticator(bearer.NewBearerTokenAuthenticator(logger))
 
-    // Define ACL rules
-    publicRule := acl.Rule{
-        Path:            "^/api/public",
-        Methods:         []string{"GET"},
-        IsAuthenticated: false,
-    }
+	// Step 3: Create ACL and define rules
+	aclInstance := acl.NewAccessControl(logger)
 
-    protectedRule := acl.Rule{
-        Path:            "^/api/users",
-        Methods:         []string{"GET", "POST"},
-        IsAuthenticated: true,
-    }
+	// Public endpoints (no authentication required)
+	aclInstance.AddRule(acl.Rule{
+		Path:            "^/api/public",
+		Methods:         []string{"GET"},
+		IsAuthenticated: false,
+	})
 
-    adminRule := acl.Rule{
-        Path:            "^/api/admin",
-        Methods:         []string{}, // All methods
-        IsAuthenticated: true,
-    }
+	// Protected endpoints (authentication required)
+	aclInstance.AddRule(acl.Rule{
+		Path:            "^/api/users",
+		Methods:         []string{"GET", "POST"},
+		IsAuthenticated: true,
+	})
 
-    // Add rules to ACL
-    sec.ACL.AddRule(publicRule)
-    sec.ACL.AddRule(protectedRule)
-    sec.ACL.AddRule(adminRule)
+	aclInstance.AddRule(acl.Rule{
+		Path:            "^/api/admin",
+		Methods:         []string{"GET", "POST", "PUT", "DELETE"},
+		IsAuthenticated: true,
+	})
 
-    // Setup Gin router
-    router := gin.Default()
+	// Step 4: Create Firewall and set authentication manager
+	apiFirewall := firewall.NewFirewall("api-firewall", logger)
+	apiFirewall.SetAuthenticationManager(authManager)
 
-    // Register middleware: ACL first, then firewall selector
-    router.Use(sec.ACL.ApplyACL())
-    router.Use(sec.ApplyFirewalls())
+	// Step 5: Create Security instance and add firewall
+	sec := security.NewSecurity(logger)
+	sec.AddFirewall(apiFirewall)
 
-    // Define routes
-    router.GET("/api/public/info", func(c *gin.Context) {
-        c.JSON(200, gin.H{"message": "Public endpoint"})
-    })
+	// Step 6: Set up Gin router
+	router := gin.Default()
 
-    router.GET("/api/users", func(c *gin.Context) {
-        c.JSON(200, gin.H{"message": "User list"})
-    })
+	// Apply security middleware (ACL first, then Firewall)
+	router.Use(aclInstance.ApplyACL())
+	router.Use(sec.ApplyFirewalls())
 
-    router.POST("/api/admin/settings", func(c *gin.Context) {
-        c.JSON(200, gin.H{"message": "Admin settings"})
-    })
+	// Define routes
+	router.GET("/api/public", func(c *gin.Context) {
+		c.JSON(200, gin.H{"message": "Public endpoint - no authentication required"})
+	})
 
-    router.Run(":8080")
+	router.GET("/api/users", func(c *gin.Context) {
+		// Get authenticated user from context
+		userValue, _ := c.Get("user")
+		authenticatedUser := userValue.(user.UserInterface)
+
+		c.JSON(200, gin.H{
+			"message": "Protected endpoint",
+			"user":    authenticatedUser.GetUserIdentifier(),
+			"roles":   authenticatedUser.GetRoles(),
+		})
+	})
+
+	router.POST("/api/admin", func(c *gin.Context) {
+		userValue, _ := c.Get("user")
+		authenticatedUser := userValue.(user.UserInterface)
+
+		c.JSON(200, gin.H{
+			"message": "Admin endpoint",
+			"user":    authenticatedUser.GetUserIdentifier(),
+		})
+	})
+
+	// Start server
+	router.Run(":8080")
 }
 ```
 
-## Code Example - Multiple Pattern-Based Firewalls
+## Testing the API
+
+### Public Endpoint (No Authentication)
+
+```bash
+curl http://localhost:8080/api/public
+# Response: {"message":"Public endpoint - no authentication required"}
+```
+
+### Protected Endpoint (With Authentication)
+
+```bash
+# Success
+curl -H "Authorization: Bearer user-token-456" http://localhost:8080/api/users
+# Response: {"message":"Protected endpoint","roles":["ROLE_USER"],"user":"user"}
+
+# Failure (no token)
+curl http://localhost:8080/api/users
+# Response: 401 Unauthorized
+
+# Failure (invalid token)
+curl -H "Authorization: Bearer invalid-token" http://localhost:8080/api/users
+# Response: 401 Unauthorized
+```
+
+### Admin Endpoint
+
+```bash
+curl -X POST -H "Authorization: Bearer admin-token-123" http://localhost:8080/api/admin
+# Response: {"message":"Admin endpoint","user":"admin"}
+```
+
+## Advanced Configuration
+
+### Multiple Firewalls with Patterns
 
 ```go
 package main
