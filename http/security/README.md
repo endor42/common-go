@@ -120,6 +120,9 @@ func main() {
 #### `NewSecurity(logger *zap.Logger) *Security`
 Creates a new Security instance with ACL and empty firewall list.
 
+#### `RegisterFirewall(fw *firewall.Firewall)`
+Registers an existing firewall instance with the Security. This allows you to create and configure a firewall before adding it to Security.
+
 #### `AddFirewall(name string) *firewall.Firewall`
 Adds a firewall with default weight (0) and no pattern (matches all paths).
 

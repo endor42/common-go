@@ -300,6 +300,68 @@ func main() {
 }
 ```
 
+### Using RegisterFirewall for Custom Configuration
+
+If you need to create and configure a firewall before adding it to Security, use `RegisterFirewall`:
+
+```go
+package main
+
+import (
+    "github.com/endor42/common-go/http/security"
+    "github.com/endor42/common-go/http/security/authenticator"
+    "github.com/endor42/common-go/http/security/firewall"
+    "github.com/endor42/common-go/http/security/user"
+    "github.com/gin-gonic/gin"
+    "go.uber.org/zap"
+)
+
+func main() {
+    logger, _ := zap.NewProduction()
+
+    // Create user provider and authentication manager
+    userProvider := user.NewInMemoryUserProvider()
+    userProvider.CreateUser("admin", "admin-token", []string{"ROLE_ADMIN"}, true)
+
+    authManager := authenticator.NewAuthenticationManager(logger)
+    // Add authenticators to authManager...
+
+    // Create Security instance
+    sec := security.NewSecurity(logger)
+
+    // Create and configure a firewall manually
+    apiFirewall, _ := firewall.NewFirewallWithWeightAndPattern("api-firewall", -50, "^/api/", logger)
+    apiFirewall.SetAuthenticationManager(authManager)
+    apiFirewall.SetSecurity(true)
+
+    // Register the pre-configured firewall
+    sec.RegisterFirewall(apiFirewall)
+
+    // You can also mix RegisterFirewall with Add methods
+    sec.AddFirewall("default-firewall") // Creates and adds in one step
+
+    // Setup Gin router
+    router := gin.Default()
+    router.Use(sec.ApplyFirewalls())
+
+    router.GET("/api/users", func(c *gin.Context) {
+        c.JSON(200, gin.H{"message": "User list"})
+    })
+
+    router.Run(":8080")
+}
+```
+
+**When to use `RegisterFirewall`:**
+- When you need to configure a firewall before adding it to Security
+- When you want to reuse a firewall instance across multiple Security instances
+- When you need to set up complex firewall configurations (authentication manager, custom settings, etc.)
+
+**When to use `AddFirewall*` methods:**
+- When you want to create and add a firewall in one step
+- For simple firewall configurations
+- When you don't need to reference the firewall before adding it
+
 ## Request Flow
 
 ### Example 1: Public Endpoint (Single Firewall)
