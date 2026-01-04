@@ -15,33 +15,33 @@ const (
 )
 
 type Firewall struct {
-	Name           string
-	Weight         int
-	Pattern        string                        // Optional regex pattern to match request path
-	regex          *regexp.Regexp                // Compiled regex pattern
-	Authenticators []authenticator.Authenticator // List of authenticators for this firewall
-	Logger         *zap.Logger
+	Name                  string
+	Weight                int
+	Pattern               string                               // Optional regex pattern to match request path
+	regex                 *regexp.Regexp                       // Compiled regex pattern
+	AuthenticationManager *authenticator.AuthenticationManager // Authentication manager for this firewall
+	Logger                *zap.Logger
 }
 
 func NewFirewall(name string, logger *zap.Logger) *Firewall {
 	return &Firewall{
-		Name:           name,
-		Weight:         DefaultWeight,
-		Pattern:        "", // Empty pattern matches all requests
-		regex:          nil,
-		Authenticators: []authenticator.Authenticator{},
-		Logger:         logger,
+		Name:                  name,
+		Weight:                DefaultWeight,
+		Pattern:               "", // Empty pattern matches all requests
+		regex:                 nil,
+		AuthenticationManager: nil, // No authentication manager by default
+		Logger:                logger,
 	}
 }
 
 func NewFirewallWithWeight(name string, weight int, logger *zap.Logger) *Firewall {
 	return &Firewall{
-		Name:           name,
-		Weight:         weight,
-		Pattern:        "",
-		regex:          nil,
-		Authenticators: []authenticator.Authenticator{},
-		Logger:         logger,
+		Name:                  name,
+		Weight:                weight,
+		Pattern:               "",
+		regex:                 nil,
+		AuthenticationManager: nil,
+		Logger:                logger,
 	}
 }
 
@@ -52,12 +52,12 @@ func NewFirewallWithPattern(name string, pattern string, logger *zap.Logger) (*F
 	}
 
 	return &Firewall{
-		Name:           name,
-		Weight:         DefaultWeight,
-		Pattern:        pattern,
-		regex:          regex,
-		Authenticators: []authenticator.Authenticator{},
-		Logger:         logger,
+		Name:                  name,
+		Weight:                DefaultWeight,
+		Pattern:               pattern,
+		regex:                 regex,
+		AuthenticationManager: nil,
+		Logger:                logger,
 	}, nil
 }
 
@@ -68,12 +68,12 @@ func NewFirewallWithWeightAndPattern(name string, weight int, pattern string, lo
 	}
 
 	return &Firewall{
-		Name:           name,
-		Weight:         weight,
-		Pattern:        pattern,
-		regex:          regex,
-		Authenticators: []authenticator.Authenticator{},
-		Logger:         logger,
+		Name:                  name,
+		Weight:                weight,
+		Pattern:               pattern,
+		regex:                 regex,
+		AuthenticationManager: nil,
+		Logger:                logger,
 	}, nil
 }
 
@@ -104,16 +104,16 @@ func (f *Firewall) MatchesPath(path string) bool {
 	return f.regex.MatchString(path)
 }
 
-// AddAuthenticator adds an authenticator to the firewall
-func (f *Firewall) AddAuthenticator(auth authenticator.Authenticator) {
-	f.Authenticators = append(f.Authenticators, auth)
-	f.Logger.Sugar().Infow("Added authenticator to firewall",
+// SetAuthenticationManager sets the authentication manager for this firewall
+func (f *Firewall) SetAuthenticationManager(authManager *authenticator.AuthenticationManager) {
+	f.AuthenticationManager = authManager
+	f.Logger.Sugar().Infow("Set authentication manager for firewall",
 		zap.String("firewall", f.Name))
 }
 
-// GetAuthenticators returns all authenticators for this firewall
-func (f *Firewall) GetAuthenticators() []authenticator.Authenticator {
-	return f.Authenticators
+// GetAuthenticationManager returns the authentication manager for this firewall
+func (f *Firewall) GetAuthenticationManager() *authenticator.AuthenticationManager {
+	return f.AuthenticationManager
 }
 
 func (f *Firewall) ApplyFirewall() gin.HandlerFunc {
@@ -134,13 +134,34 @@ func (f *Firewall) ApplyFirewall() gin.HandlerFunc {
 					zap.Bool("isAuthenticated", selectedRule.IsAuthenticated),
 					zap.Strings("methods", selectedRule.Methods))
 
-				// TODO: Implement firewall logic based on the selected rule
-				// For example, check if authentication is required
+				// Check if authentication is required
 				if selectedRule.IsAuthenticated {
 					f.Logger.Sugar().Infow("Rule requires authentication",
 						zap.String("firewall", f.Name),
 						zap.String("rule", selectedRule.GetName()))
-					// Add authentication check logic here
+
+					// Check if authentication manager is configured
+					if f.AuthenticationManager == nil {
+						f.Logger.Sugar().Errorw("Authentication required but no authentication manager configured",
+							zap.String("firewall", f.Name),
+							zap.String("rule", selectedRule.GetName()))
+						c.AbortWithStatus(401)
+						return
+					}
+
+					// Attempt authentication
+					if !f.AuthenticationManager.Authenticate(c) {
+						f.Logger.Sugar().Warnw("Authentication failed",
+							zap.String("firewall", f.Name),
+							zap.String("rule", selectedRule.GetName()),
+							zap.String("path", c.Request.URL.Path))
+						c.AbortWithStatus(401)
+						return
+					}
+
+					f.Logger.Sugar().Infow("Authentication successful",
+						zap.String("firewall", f.Name),
+						zap.String("rule", selectedRule.GetName()))
 				}
 			} else {
 				f.Logger.Sugar().Warnw("Failed to cast selected rule to acl.Rule type",
