@@ -23,6 +23,16 @@ func NewSecurity(logger *zap.Logger) *Security {
 	}
 }
 
+// RegisterFirewall registers an existing firewall instance with the Security
+// This allows you to create and configure a firewall before adding it to Security
+func (s *Security) RegisterFirewall(fw *firewall.Firewall) {
+	s.Firewalls = append(s.Firewalls, fw)
+	s.Logger.Sugar().Infow("Registered firewall",
+		zap.String("name", fw.Name),
+		zap.Int("weight", fw.Weight),
+		zap.String("pattern", fw.Pattern))
+}
+
 // AddFirewall adds a firewall with default weight (0)
 func (s *Security) AddFirewall(name string) *firewall.Firewall {
 	fw := firewall.NewFirewall(name, s.Logger)

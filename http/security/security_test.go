@@ -35,6 +35,90 @@ func TestNewSecurity(t *testing.T) {
 	}
 }
 
+func TestRegisterFirewall(t *testing.T) {
+	logger := zap.NewNop()
+	sec := NewSecurity(logger)
+
+	// Create a firewall manually
+	fw := firewall.NewFirewall("custom-firewall", logger)
+	fw.Weight = 42
+	fw.Security = false
+
+	// Register it with Security
+	sec.RegisterFirewall(fw)
+
+	if len(sec.Firewalls) != 1 {
+		t.Errorf("Expected 1 firewall, got %d", len(sec.Firewalls))
+	}
+
+	if sec.Firewalls[0].Name != "custom-firewall" {
+		t.Errorf("Expected firewall name to be 'custom-firewall', got %s", sec.Firewalls[0].Name)
+	}
+
+	if sec.Firewalls[0].Weight != 42 {
+		t.Errorf("Expected weight 42, got %d", sec.Firewalls[0].Weight)
+	}
+
+	if sec.Firewalls[0].Security != false {
+		t.Error("Expected Security to be false")
+	}
+}
+
+func TestRegisterFirewallWithPattern(t *testing.T) {
+	logger := zap.NewNop()
+	sec := NewSecurity(logger)
+
+	// Create a firewall with pattern
+	fw, err := firewall.NewFirewallWithWeightAndPattern("api-firewall", -50, "^/api/", logger)
+	if err != nil {
+		t.Fatalf("Failed to create firewall: %v", err)
+	}
+
+	// Register it
+	sec.RegisterFirewall(fw)
+
+	if len(sec.Firewalls) != 1 {
+		t.Errorf("Expected 1 firewall, got %d", len(sec.Firewalls))
+	}
+
+	if sec.Firewalls[0].Pattern != "^/api/" {
+		t.Errorf("Expected pattern '^/api/', got %s", sec.Firewalls[0].Pattern)
+	}
+
+	if sec.Firewalls[0].Weight != -50 {
+		t.Errorf("Expected weight -50, got %d", sec.Firewalls[0].Weight)
+	}
+}
+
+func TestRegisterMultipleFirewalls(t *testing.T) {
+	logger := zap.NewNop()
+	sec := NewSecurity(logger)
+
+	// Register multiple firewalls
+	fw1 := firewall.NewFirewall("firewall-1", logger)
+	fw2 := firewall.NewFirewallWithWeight("firewall-2", 10, logger)
+	fw3 := firewall.NewFirewallWithWeight("firewall-3", -5, logger)
+
+	sec.RegisterFirewall(fw1)
+	sec.RegisterFirewall(fw2)
+	sec.RegisterFirewall(fw3)
+
+	if len(sec.Firewalls) != 3 {
+		t.Errorf("Expected 3 firewalls, got %d", len(sec.Firewalls))
+	}
+
+	// Verify they're in the order they were registered
+	if sec.Firewalls[0].Name != "firewall-1" {
+		t.Errorf("Expected first firewall to be 'firewall-1', got %s", sec.Firewalls[0].Name)
+	}
+	if sec.Firewalls[1].Name != "firewall-2" {
+		t.Errorf("Expected second firewall to be 'firewall-2', got %s", sec.Firewalls[1].Name)
+	}
+	if sec.Firewalls[2].Name != "firewall-3" {
+		t.Errorf("Expected third firewall to be 'firewall-3', got %s", sec.Firewalls[2].Name)
+	}
+}
+
 func TestAddFirewall(t *testing.T) {
 	logger := zap.NewNop()
 	sec := NewSecurity(logger)
