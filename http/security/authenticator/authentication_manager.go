@@ -104,13 +104,15 @@ func (am *AuthenticationManager) Authenticate(c *gin.Context) bool {
 			return false
 		}
 
-		// Step 7: Erase sensitive credentials from user object
-		user.EraseCredentials()
-
-		// Step 8: Create authentication token
+		// Step 7: Create authentication token
+		// Note: We don't call user.EraseCredentials() here because:
+		// 1. The user object may be stored by reference in the user provider
+		// 2. Modifying it would affect subsequent authentication attempts
+		// 3. The credentials are stored separately in the token
+		// 4. The user object is only stored in the request context temporarily
 		token := NewAuthenticationToken(user, credentials)
 
-		// Step 9: Call success handler
+		// Step 8: Call success handler
 		auth.OnAuthenticationSuccess(c, token)
 
 		am.Logger.Sugar().Infow("Authentication successful",
