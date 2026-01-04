@@ -56,6 +56,21 @@ type TokenInterface interface {
 	GetCredentials() string
 }
 
+// UserCheckerInterface defines the interface for checking user account status
+type UserCheckerInterface interface {
+	// CheckPreAuth checks the user account status before credential validation
+	// This is called after loading the user but before validating credentials
+	// Typically checks: IsEnabled, IsAccountNonExpired, IsAccountNonLocked, IsCredentialsNonExpired
+	// Returns true if the user can proceed with authentication, false otherwise
+	CheckPreAuth(user UserInterface) bool
+
+	// CheckPostAuth checks the user account status after successful credential validation
+	// This is called after credentials have been validated successfully
+	// Can be used for additional checks like password change requirements, MFA, etc.
+	// Returns true if the user authentication should succeed, false otherwise
+	CheckPostAuth(user UserInterface) bool
+}
+
 // Authenticator defines the interface that all authenticators must implement
 type Authenticator interface {
 	// Supports checks if this authenticator can handle the given request

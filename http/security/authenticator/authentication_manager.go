@@ -10,6 +10,7 @@ import (
 type AuthenticationManager struct {
 	Authenticators []Authenticator
 	UserProvider   UserProviderInterface
+	UserChecker    UserCheckerInterface
 	Logger         *zap.Logger
 }
 
@@ -18,6 +19,7 @@ func NewAuthenticationManager(userProvider UserProviderInterface, logger *zap.Lo
 	return &AuthenticationManager{
 		Authenticators: []Authenticator{},
 		UserProvider:   userProvider,
+		UserChecker:    NewDefaultUserChecker(logger), // Use default user checker
 		Logger:         logger,
 	}
 }
@@ -26,6 +28,12 @@ func NewAuthenticationManager(userProvider UserProviderInterface, logger *zap.Lo
 func (am *AuthenticationManager) AddAuthenticator(auth Authenticator) {
 	am.Authenticators = append(am.Authenticators, auth)
 	am.Logger.Sugar().Infow("Added authenticator to authentication manager")
+}
+
+// SetUserChecker sets a custom user checker for the authentication manager
+func (am *AuthenticationManager) SetUserChecker(userChecker UserCheckerInterface) {
+	am.UserChecker = userChecker
+	am.Logger.Sugar().Infow("Set custom user checker for authentication manager")
 }
 
 // Authenticate attempts to authenticate the request using the registered authenticators
@@ -68,39 +76,15 @@ func (am *AuthenticationManager) Authenticate(c *gin.Context) bool {
 		am.Logger.Sugar().Infow("User loaded successfully",
 			zap.String("user", user.GetUserIdentifier()))
 
-		// Step 4: Check if user account is enabled
-		if !user.IsEnabled() {
-			am.Logger.Sugar().Warnw("User account is disabled",
+		// Step 4: Pre-authentication checks (enabled, not expired, not locked, credentials not expired)
+		if !am.UserChecker.CheckPreAuth(user) {
+			am.Logger.Sugar().Warnw("Pre-authentication checks failed",
 				zap.String("user", user.GetUserIdentifier()))
 			auth.OnAuthenticationFailure(c)
 			return false
 		}
 
-		// Step 5: Check if user account is not expired
-		if !user.IsAccountNonExpired() {
-			am.Logger.Sugar().Warnw("User account is expired",
-				zap.String("user", user.GetUserIdentifier()))
-			auth.OnAuthenticationFailure(c)
-			return false
-		}
-
-		// Step 6: Check if user account is not locked
-		if !user.IsAccountNonLocked() {
-			am.Logger.Sugar().Warnw("User account is locked",
-				zap.String("user", user.GetUserIdentifier()))
-			auth.OnAuthenticationFailure(c)
-			return false
-		}
-
-		// Step 7: Check if user credentials are not expired
-		if !user.IsCredentialsNonExpired() {
-			am.Logger.Sugar().Warnw("User credentials are expired",
-				zap.String("user", user.GetUserIdentifier()))
-			auth.OnAuthenticationFailure(c)
-			return false
-		}
-
-		// Step 8: Validate the credentials
+		// Step 5: Validate the credentials
 		if !auth.CheckCredentials(credentials, user) {
 			am.Logger.Sugar().Warnw("Credential validation failed",
 				zap.String("user", user.GetUserIdentifier()))
@@ -111,13 +95,21 @@ func (am *AuthenticationManager) Authenticate(c *gin.Context) bool {
 		am.Logger.Sugar().Infow("Credentials validated successfully",
 			zap.String("user", user.GetUserIdentifier()))
 
-		// Step 9: Erase sensitive credentials from user object
+		// Step 6: Post-authentication checks (additional checks after credential validation)
+		if !am.UserChecker.CheckPostAuth(user) {
+			am.Logger.Sugar().Warnw("Post-authentication checks failed",
+				zap.String("user", user.GetUserIdentifier()))
+			auth.OnAuthenticationFailure(c)
+			return false
+		}
+
+		// Step 7: Erase sensitive credentials from user object
 		user.EraseCredentials()
 
-		// Step 10: Create authentication token
+		// Step 8: Create authentication token
 		token := NewAuthenticationToken(user, credentials)
 
-		// Step 11: Call success handler
+		// Step 9: Call success handler
 		auth.OnAuthenticationSuccess(c, token)
 
 		am.Logger.Sugar().Infow("Authentication successful",
