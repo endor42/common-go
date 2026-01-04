@@ -1,6 +1,7 @@
 package authenticator
 
 import (
+	"github.com/endor42/common-go/http/security/user"
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 )
@@ -9,17 +10,17 @@ import (
 // It manages multiple authenticators and executes them in the correct order
 type AuthenticationManager struct {
 	Authenticators []Authenticator
-	UserProvider   UserProviderInterface
-	UserChecker    UserCheckerInterface
+	UserProvider   user.UserProviderInterface
+	UserChecker    user.UserCheckerInterface
 	Logger         *zap.Logger
 }
 
 // NewAuthenticationManager creates a new authentication manager
-func NewAuthenticationManager(userProvider UserProviderInterface, logger *zap.Logger) *AuthenticationManager {
+func NewAuthenticationManager(userProvider user.UserProviderInterface, logger *zap.Logger) *AuthenticationManager {
 	return &AuthenticationManager{
 		Authenticators: []Authenticator{},
 		UserProvider:   userProvider,
-		UserChecker:    NewDefaultUserChecker(logger), // Use default user checker
+		UserChecker:    user.NewDefaultUserChecker(logger), // Use default user checker
 		Logger:         logger,
 	}
 }
@@ -31,7 +32,7 @@ func (am *AuthenticationManager) AddAuthenticator(auth Authenticator) {
 }
 
 // SetUserChecker sets a custom user checker for the authentication manager
-func (am *AuthenticationManager) SetUserChecker(userChecker UserCheckerInterface) {
+func (am *AuthenticationManager) SetUserChecker(userChecker user.UserCheckerInterface) {
 	am.UserChecker = userChecker
 	am.Logger.Sugar().Infow("Set custom user checker for authentication manager")
 }
@@ -125,20 +126,20 @@ func (am *AuthenticationManager) Authenticate(c *gin.Context) bool {
 
 // AuthenticationToken is a simple implementation of TokenInterface
 type AuthenticationToken struct {
-	User        UserInterface
+	User        user.UserInterface
 	Credentials string
 }
 
 // NewAuthenticationToken creates a new authentication token
-func NewAuthenticationToken(user UserInterface, credentials string) *AuthenticationToken {
+func NewAuthenticationToken(u user.UserInterface, credentials string) *AuthenticationToken {
 	return &AuthenticationToken{
-		User:        user,
+		User:        u,
 		Credentials: credentials,
 	}
 }
 
 // GetUser returns the authenticated user
-func (t *AuthenticationToken) GetUser() UserInterface {
+func (t *AuthenticationToken) GetUser() user.UserInterface {
 	return t.User
 }
 

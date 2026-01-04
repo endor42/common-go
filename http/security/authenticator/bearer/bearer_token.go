@@ -3,7 +3,7 @@ package bearer
 import (
 	"strings"
 
-	"github.com/endor42/common-go/http/security/authenticator"
+	"github.com/endor42/common-go/http/security/user"
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 )
@@ -69,13 +69,13 @@ func (b *BearerTokenAuthenticator) GetCredentials(c *gin.Context) string {
 }
 
 // GetUser retrieves the user based on the Bearer token using the user provider
-func (b *BearerTokenAuthenticator) GetUser(credentials string, userProvider authenticator.UserProviderInterface) (authenticator.UserInterface, error) {
+func (b *BearerTokenAuthenticator) GetUser(credentials string, userProvider user.UserProviderInterface) (user.UserInterface, error) {
 	b.Logger.Sugar().Infow("Getting user from Bearer token",
 		zap.String("token_prefix", credentials[:min(10, len(credentials))]))
 
 	// Load user by the token (credentials)
 	// The token is treated as a random string identifier
-	user, err := userProvider.LoadUserByUsername(credentials)
+	u, err := userProvider.LoadUserByUsername(credentials)
 	if err != nil {
 		b.Logger.Sugar().Errorw("Failed to load user from Bearer token",
 			zap.String("token_prefix", credentials[:min(10, len(credentials))]),
@@ -85,36 +85,36 @@ func (b *BearerTokenAuthenticator) GetUser(credentials string, userProvider auth
 
 	b.Logger.Sugar().Infow("Successfully loaded user from Bearer token",
 		zap.String("token_prefix", credentials[:min(10, len(credentials))]),
-		zap.String("user", user.GetUserIdentifier()))
+		zap.String("user", u.GetUserIdentifier()))
 
-	return user, nil
+	return u, nil
 }
 
 // CheckCredentials validates if the Bearer token is valid for the given user
 // The credentials parameter is the token without the "Bearer " prefix
 // This authenticator treats the token as a random string and compares it directly
-func (b *BearerTokenAuthenticator) CheckCredentials(credentials string, user authenticator.UserInterface) bool {
+func (b *BearerTokenAuthenticator) CheckCredentials(credentials string, u user.UserInterface) bool {
 	b.Logger.Sugar().Debugw("Checking Bearer token credentials",
 		zap.String("token_prefix", credentials[:min(10, len(credentials))]),
-		zap.String("user", user.GetUserIdentifier()))
+		zap.String("user", u.GetUserIdentifier()))
 
 	// Get the encoded credentials from the user
-	encodedCredentials := user.GetEncodedCredentials()
+	encodedCredentials := u.GetEncodedCredentials()
 
 	// Compare the provided token with the user's stored token
 	if credentials == encodedCredentials {
 		b.Logger.Sugar().Infow("Bearer token credentials validated successfully",
-			zap.String("user", user.GetUserIdentifier()))
+			zap.String("user", u.GetUserIdentifier()))
 		return true
 	}
 
 	b.Logger.Sugar().Warnw("Bearer token credentials validation failed",
-		zap.String("user", user.GetUserIdentifier()))
+		zap.String("user", u.GetUserIdentifier()))
 	return false
 }
 
 // OnAuthenticationSuccess is called when authentication succeeds
-func (b *BearerTokenAuthenticator) OnAuthenticationSuccess(c *gin.Context, token authenticator.TokenInterface) {
+func (b *BearerTokenAuthenticator) OnAuthenticationSuccess(c *gin.Context, token user.TokenInterface) {
 	b.Logger.Sugar().Infow("Bearer token authentication successful",
 		zap.String("user", token.GetUser().GetUserIdentifier()))
 
@@ -149,4 +149,3 @@ func min(a, b int) int {
 	}
 	return b
 }
-

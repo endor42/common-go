@@ -1,4 +1,4 @@
-package authenticator
+package user
 
 import "go.uber.org/zap"
 
@@ -59,3 +59,4 @@ func (c *DefaultUserChecker) CheckPostAuth(user UserInterface) bool {
 		zap.String("user", user.GetUserIdentifier()))
 	return true
 }
+

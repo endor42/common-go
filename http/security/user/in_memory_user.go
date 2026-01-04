@@ -1,4 +1,4 @@
-package authenticator
+package user
 
 // InMemoryUser is a simple in-memory implementation of UserInterface
 // This is useful for testing and simple use cases where users are stored in memory
