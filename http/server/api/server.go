@@ -17,9 +17,18 @@ type ApiServer struct {
 }
 
 func NewApiServer(server *server.Server) *ApiServer {
+	r := router.NewRouter()
+
+	// Add status route
+	r.AddRoute(&router.Route{
+		Methods:     []string{"GET", "OPTIONS", "HEAD"},
+		Path:        "/v1/status",
+		HandlerFunc: status.GetStatus,
+	})
+
 	return &ApiServer{
 		Server:   server,
-		Router:   router.NewRouter(),
+		Router:   r,
 		Security: security.NewSecurity(server.Logger),
 	}
 }
@@ -59,10 +68,6 @@ func (s *ApiServer) RegisterHandlers() error {
 			s.Server.Engine.Handle(method, route.Path, route.HandlerFunc)
 		}
 	}
-
-	s.Server.Engine.GET("/v1/status", status.GetStatus)
-	s.Server.Engine.OPTIONS("/v1/status", status.GetStatus)
-	s.Server.Engine.HEAD("/v1/status", status.GetStatus)
 
 	return nil
 }
