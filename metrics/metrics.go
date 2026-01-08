@@ -30,13 +30,15 @@ func PrometheusHandler() gin.HandlerFunc {
 
 func NewPrometheusMiddleware(namespace string) *PrometheusMiddleware {
 	// used for monitoring and alerting (RED method)
+	// Custom buckets optimized for API latency measurements (in seconds)
+	// Covers: 2ms, 5ms, 10ms, 25ms, 50ms, 100ms, 250ms, 500ms, 1s, 2.5s, 5s
 	histogram := prometheus.NewHistogramVec(prometheus.HistogramOpts{
 		Namespace: namespace,
 		Subsystem: "http",
 		Name:      "request_duration_seconds",
-		Help:      "Seconds spent serving HTTP requests.",
-		Buckets:   prometheus.DefBuckets,
-	}, []string{"method", "path", "status", "host"})
+		Help:      "Histogram of HTTP request durations in seconds. Use for calculating p50, p95, p99 latencies per endpoint.",
+		Buckets:   []float64{.002, .005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5},
+	}, []string{"method", "path", "status"})
 
 	// used for horizontal pod auto-scaling (Kubernetes HPA v2)
 	counter := prometheus.NewCounterVec(
@@ -84,8 +86,9 @@ func (p *PrometheusMiddleware) GinHandler(c *gin.Context) {
 		took   = time.Since(begin)
 	)
 
-	p.Histogram.WithLabelValues(c.Request.Method, path, status, c.Request.Host).Observe(took.Seconds())
-	p.Counter.WithLabelValues(status, c.Request.URL.Path).Inc()
+	// Record request duration for percentile calculations (p50, p95, p99)
+	p.Histogram.WithLabelValues(c.Request.Method, path, status).Observe(took.Seconds())
+	p.Counter.WithLabelValues(status, path).Inc()
 }
 
 func (p *PrometheusMiddleware) Handler(next http.Handler) http.Handler {
@@ -98,8 +101,9 @@ func (p *PrometheusMiddleware) Handler(next http.Handler) http.Handler {
 			status = strconv.Itoa(interceptor.statusCode)
 			took   = time.Since(begin)
 		)
+		// Record request duration for percentile calculations (p50, p95, p99)
 		p.Histogram.WithLabelValues(r.Method, path, status).Observe(took.Seconds())
-		p.Counter.WithLabelValues(status).Inc()
+		p.Counter.WithLabelValues(status, path).Inc()
 	})
 }
 
