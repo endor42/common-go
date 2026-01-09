@@ -4,6 +4,7 @@ import (
 	"sort"
 
 	"github.com/endor42/common-go/http/security/acl"
+	"github.com/endor42/common-go/http/security/checker"
 	"github.com/endor42/common-go/http/security/firewall"
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -12,6 +13,7 @@ import (
 type Security struct {
 	ACL       *acl.AccessControlList
 	Firewalls []*firewall.Firewall
+	Checker   *checker.Checker
 	Logger    *zap.Logger
 }
 
@@ -19,6 +21,7 @@ func NewSecurity(logger *zap.Logger) *Security {
 	return &Security{
 		ACL:       acl.NewAccessControl(logger),
 		Firewalls: []*firewall.Firewall{},
+		Checker:   checker.NewChecker(logger),
 		Logger:    logger,
 	}
 }
