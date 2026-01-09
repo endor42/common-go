@@ -130,6 +130,7 @@ func (am *AuthenticationManager) Authenticate(c *gin.Context) bool {
 type AuthenticationToken struct {
 	User        user.UserInterface
 	Credentials string
+	Namespace   string
 }
 
 // NewAuthenticationToken creates a new authentication token
@@ -137,6 +138,16 @@ func NewAuthenticationToken(u user.UserInterface, credentials string) *Authentic
 	return &AuthenticationToken{
 		User:        u,
 		Credentials: credentials,
+		Namespace:   "", // Default to empty namespace
+	}
+}
+
+// NewAuthenticationTokenWithNamespace creates a new authentication token with namespace
+func NewAuthenticationTokenWithNamespace(u user.UserInterface, credentials string, namespace string) *AuthenticationToken {
+	return &AuthenticationToken{
+		User:        u,
+		Credentials: credentials,
+		Namespace:   namespace,
 	}
 }
 
@@ -148,4 +159,9 @@ func (t *AuthenticationToken) GetUser() user.UserInterface {
 // GetCredentials returns the credentials (should be used carefully)
 func (t *AuthenticationToken) GetCredentials() string {
 	return t.Credentials
+}
+
+// GetNamespace returns the namespace/tenant context for this token
+func (t *AuthenticationToken) GetNamespace() string {
+	return t.Namespace
 }

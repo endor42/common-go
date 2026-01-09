@@ -301,3 +301,40 @@ func (m *MockBearerAuthenticator) OnAuthenticationFailure(c *gin.Context) {
 	c.JSON(401, gin.H{"error": "Unauthorized"})
 	c.Abort()
 }
+
+// TestAuthenticationToken tests the AuthenticationToken implementation
+func TestAuthenticationToken(t *testing.T) {
+	mockUser := &user.InMemoryUser{
+		Username:              "testuser",
+		EncodedCredentials:    "encoded",
+		Roles:                 []string{"ROLE_USER"},
+		Enabled:               true,
+		AccountNonExpired:     true,
+		AccountNonLocked:      true,
+		CredentialsNonExpired: true,
+	}
+
+	// Test without namespace
+	token := NewAuthenticationToken(mockUser, "credentials")
+	if token.GetUser() != mockUser {
+		t.Error("Expected user to match")
+	}
+	if token.GetCredentials() != "credentials" {
+		t.Error("Expected credentials to match")
+	}
+	if token.GetNamespace() != "" {
+		t.Errorf("Expected empty namespace, got %s", token.GetNamespace())
+	}
+
+	// Test with namespace
+	tokenWithNs := NewAuthenticationTokenWithNamespace(mockUser, "credentials", "org-123")
+	if tokenWithNs.GetUser() != mockUser {
+		t.Error("Expected user to match")
+	}
+	if tokenWithNs.GetCredentials() != "credentials" {
+		t.Error("Expected credentials to match")
+	}
+	if tokenWithNs.GetNamespace() != "org-123" {
+		t.Errorf("Expected namespace 'org-123', got %s", tokenWithNs.GetNamespace())
+	}
+}
