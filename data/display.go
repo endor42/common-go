@@ -10,9 +10,15 @@ type Display struct {
 
 // NewDisplay creates a new Display
 // Example: NewDisplay("date_of_birth", "dob")
-func NewDisplay(field, alias string) *Display {
-	return &Display{
-		Field: field,
-		Alias: alias,
+// If called with one argument, creates a Display with no alias
+// If called with two arguments, creates a Display with field and alias
+func NewDisplay(args ...string) *Display {
+	d := &Display{}
+	if len(args) > 0 {
+		d.Field = args[0]
 	}
+	if len(args) > 1 {
+		d.Alias = args[1]
+	}
+	return d
 }

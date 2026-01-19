@@ -26,3 +26,5 @@ jobs:
 
     - name: Test
       run: go test -v ./...
+      # Note: Integration tests are excluded by default (require -tags=integration)
+      # Integration tests need Docker containers and are run separately

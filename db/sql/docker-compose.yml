@@ -1,0 +1,43 @@
+services:
+    mysql:
+        image: mysql:8.0
+        container_name: sql-mysql-test
+        command: --default-authentication-plugin=mysql_native_password
+        restart: always
+        environment:
+            - MYSQL_ROOT_PASSWORD=testpass
+            - MYSQL_DATABASE=testdb
+            - MYSQL_USER=testuser
+            - MYSQL_PASSWORD=testpass
+        ports:
+          - "13306:3306"
+        healthcheck:
+          test: ["CMD-SHELL", "mysqladmin ping -h localhost -u root -p$MYSQL_ROOT_PASSWORD"]
+          interval: 10s
+          timeout: 5s
+          retries: 5
+          start_period: 30s
+        volumes:
+          - sql-mysql-test:/var/lib/mysql
+          - ./testdata/mysql_init.sql:/docker-entrypoint-initdb.d/init.sql
+
+    postgres:
+      image: postgres:15
+      container_name: sql_test_postgres
+      environment:
+        POSTGRES_USER: testuser
+        POSTGRES_PASSWORD: testpass
+        POSTGRES_DB: testdb
+      ports:
+        - "15432:5432"
+      healthcheck:
+        test: ["CMD-SHELL", "pg_isready -U testuser -d testdb"]
+        interval: 5s
+        timeout: 5s
+        retries: 10
+      volumes:
+        - sql-postgres-test:/var/lib/postgresql/data
+        - ./testdata/postgres_init.sql:/docker-entrypoint-initdb.d/init.sql
+volumes:
+    sql-mysql-test: # Mysql test persistent volume
+    sql-postgres-test: # Postgres test persistent volume
