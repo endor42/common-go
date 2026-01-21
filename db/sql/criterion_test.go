@@ -626,55 +626,66 @@ func TestBuildDirectClause(t *testing.T) {
 // TestDetectValueType tests the detectValueType helper function
 func TestDetectValueType(t *testing.T) {
 	tests := []struct {
-		name     string
-		value    string
-		expected string
+		name          string
+		value         string
+		flavor        string
+		expectedMySQL string
+		expectedPG    string
 	}{
-		// Numeric values
-		{name: "integer", value: "123", expected: DecimalCast},
-		{name: "negative integer", value: "-456", expected: DecimalCast},
-		{name: "decimal", value: "123.45", expected: DecimalCast},
-		{name: "negative decimal", value: "-123.45", expected: DecimalCast},
-		{name: "zero", value: "0", expected: DecimalCast},
-		{name: "scientific notation", value: "1.23e10", expected: DecimalCast},
+		// Numeric values (same for all flavors)
+		{name: "integer", value: "123", flavor: FlavorMysql, expectedMySQL: DecimalCast, expectedPG: DecimalCast},
+		{name: "negative integer", value: "-456", flavor: FlavorMysql, expectedMySQL: DecimalCast, expectedPG: DecimalCast},
+		{name: "decimal", value: "123.45", flavor: FlavorMysql, expectedMySQL: DecimalCast, expectedPG: DecimalCast},
+		{name: "negative decimal", value: "-123.45", flavor: FlavorMysql, expectedMySQL: DecimalCast, expectedPG: DecimalCast},
+		{name: "zero", value: "0", flavor: FlavorMysql, expectedMySQL: DecimalCast, expectedPG: DecimalCast},
+		{name: "scientific notation", value: "1.23e10", flavor: FlavorMysql, expectedMySQL: DecimalCast, expectedPG: DecimalCast},
 
-		// DateTime values
-		{name: "datetime", value: "2024-01-15 14:30:00", expected: DateTimeCast},
-		{name: "datetime with microseconds", value: "2024-01-15 14:30:00.123456", expected: DateTimeCast},
-		{name: "datetime with single digit microseconds", value: "2024-01-15 14:30:00.1", expected: DateTimeCast},
-		{name: "datetime midnight", value: "2024-01-15 00:00:00", expected: DateTimeCast},
+		// DateTime values (same for all flavors)
+		{name: "datetime", value: "2024-01-15 14:30:00", flavor: FlavorMysql, expectedMySQL: DateTimeCast, expectedPG: DateTimeCast},
+		{name: "datetime with microseconds", value: "2024-01-15 14:30:00.123456", flavor: FlavorMysql, expectedMySQL: DateTimeCast, expectedPG: DateTimeCast},
+		{name: "datetime with single digit microseconds", value: "2024-01-15 14:30:00.1", flavor: FlavorMysql, expectedMySQL: DateTimeCast, expectedPG: DateTimeCast},
+		{name: "datetime midnight", value: "2024-01-15 00:00:00", flavor: FlavorMysql, expectedMySQL: DateTimeCast, expectedPG: DateTimeCast},
 
-		// Date values
-		{name: "date", value: "2024-01-15", expected: DateCast},
-		{name: "date first of year", value: "2024-01-01", expected: DateCast},
-		{name: "date end of year", value: "2024-12-31", expected: DateCast},
+		// Date values (same for all flavors)
+		{name: "date", value: "2024-01-15", flavor: FlavorMysql, expectedMySQL: DateCast, expectedPG: DateCast},
+		{name: "date first of year", value: "2024-01-01", flavor: FlavorMysql, expectedMySQL: DateCast, expectedPG: DateCast},
+		{name: "date end of year", value: "2024-12-31", flavor: FlavorMysql, expectedMySQL: DateCast, expectedPG: DateCast},
 
-		// Time values
-		{name: "time", value: "14:30:00", expected: TimeCast},
-		{name: "time with microseconds", value: "14:30:00.123456", expected: TimeCast},
-		{name: "time midnight", value: "00:00:00", expected: TimeCast},
-		{name: "time end of day", value: "23:59:59", expected: TimeCast},
+		// Time values (same for all flavors)
+		{name: "time", value: "14:30:00", flavor: FlavorMysql, expectedMySQL: TimeCast, expectedPG: TimeCast},
+		{name: "time with microseconds", value: "14:30:00.123456", flavor: FlavorMysql, expectedMySQL: TimeCast, expectedPG: TimeCast},
+		{name: "time midnight", value: "00:00:00", flavor: FlavorMysql, expectedMySQL: TimeCast, expectedPG: TimeCast},
+		{name: "time end of day", value: "23:59:59", flavor: FlavorMysql, expectedMySQL: TimeCast, expectedPG: TimeCast},
 
-		// String values
-		{name: "simple string", value: "hello", expected: StringCast},
-		{name: "string with spaces", value: "hello world", expected: StringCast},
-		{name: "empty string", value: "", expected: StringCast},
-		{name: "string with numbers", value: "abc123", expected: StringCast},
-		{name: "invalid date", value: "2024-13-01", expected: DateCast}, // Regex matches format, DB will validate
-		{name: "partial date", value: "2024-01", expected: StringCast},
-		{name: "date with slashes", value: "2024/01/15", expected: StringCast},
+		// String values (flavor-dependent)
+		{name: "simple string", value: "hello", flavor: FlavorMysql, expectedMySQL: "CHAR", expectedPG: "TEXT"},
+		{name: "string with spaces", value: "hello world", flavor: FlavorMysql, expectedMySQL: "CHAR", expectedPG: "TEXT"},
+		{name: "empty string", value: "", flavor: FlavorMysql, expectedMySQL: "CHAR", expectedPG: "TEXT"},
+		{name: "string with numbers", value: "abc123", flavor: FlavorMysql, expectedMySQL: "CHAR", expectedPG: "TEXT"},
+		{name: "invalid date", value: "2024-13-01", flavor: FlavorMysql, expectedMySQL: DateCast, expectedPG: DateCast}, // Regex matches format, DB will validate
+		{name: "partial date", value: "2024-01", flavor: FlavorMysql, expectedMySQL: "CHAR", expectedPG: "TEXT"},
+		{name: "date with slashes", value: "2024/01/15", flavor: FlavorMysql, expectedMySQL: "CHAR", expectedPG: "TEXT"},
 
 		// Edge cases
-		{name: "whitespace around number", value: "  123  ", expected: DecimalCast},
-		{name: "whitespace around datetime", value: "  2024-01-15 14:30:00  ", expected: DateTimeCast},
-		{name: "just whitespace", value: "   ", expected: StringCast},
+		{name: "whitespace around number", value: "  123  ", flavor: FlavorMysql, expectedMySQL: DecimalCast, expectedPG: DecimalCast},
+		{name: "whitespace around datetime", value: "  2024-01-15 14:30:00  ", flavor: FlavorMysql, expectedMySQL: DateTimeCast, expectedPG: DateTimeCast},
+		{name: "just whitespace", value: "   ", flavor: FlavorMysql, expectedMySQL: "CHAR", expectedPG: "TEXT"},
 	}
 
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := detectValueType(tt.value)
-			if result != tt.expected {
-				t.Errorf("detectValueType(%q) = %q, want %q", tt.value, result, tt.expected)
+		// Test MySQL flavor
+		t.Run(tt.name+" (MySQL)", func(t *testing.T) {
+			result := detectValueType(tt.value, FlavorMysql)
+			if result != tt.expectedMySQL {
+				t.Errorf("detectValueType(%q, FlavorMysql) = %q, want %q", tt.value, result, tt.expectedMySQL)
+			}
+		})
+
+		// Test PostgreSQL flavor
+		t.Run(tt.name+" (PostgreSQL)", func(t *testing.T) {
+			result := detectValueType(tt.value, FlavorPostgres)
+			if result != tt.expectedPG {
+				t.Errorf("detectValueType(%q, FlavorPostgres) = %q, want %q", tt.value, result, tt.expectedPG)
 			}
 		})
 	}
@@ -852,7 +863,7 @@ func TestCriterionToContainsClause(t *testing.T) {
 			flavor:            FlavorPostgres,
 			placeholder:       "name_val",
 			useCollation:      false,
-			expectedStatement: `AND CAST("users"."name" AS CHAR) LIKE  CONCAT('%', CAST(:name_val AS CHAR), '%')`,
+			expectedStatement: `AND CAST("users"."name" AS TEXT) LIKE  CONCAT('%', CAST(:name_val AS TEXT), '%')`,
 			expectedParams:    map[string]string{"name_val": "test"},
 			expectError:       false,
 		},
@@ -1131,7 +1142,7 @@ func TestCriterionToBeginsClause(t *testing.T) {
 			flavor:            FlavorPostgres,
 			placeholder:       "name_val",
 			useCollation:      false,
-			expectedStatement: `AND CAST("users"."name" AS CHAR) LIKE  CONCAT(CAST(:name_val AS CHAR), '%')`,
+			expectedStatement: `AND CAST("users"."name" AS TEXT) LIKE  CONCAT(CAST(:name_val AS TEXT), '%')`,
 			expectedParams:    map[string]string{"name_val": "test"},
 			expectError:       false,
 		},
@@ -1281,7 +1292,7 @@ func TestCriterionToRegexClause(t *testing.T) {
 			defaultTable:      "contacts",
 			flavor:            FlavorPostgres,
 			placeholder:       "phone_pattern",
-			expectedStatement: `AND CAST("contacts"."phone" AS CHAR) ~ CAST(:phone_pattern AS CHAR)`,
+			expectedStatement: `AND CAST("contacts"."phone" AS TEXT) ~ CAST(:phone_pattern AS TEXT)`,
 			expectedParams:    map[string]string{"phone_pattern": "^\\+1-\\d{3}-\\d{3}-\\d{4}$"},
 			expectError:       false,
 		},
@@ -1366,7 +1377,7 @@ func TestCriterionToRegexClause(t *testing.T) {
 			defaultTable:      "documents",
 			flavor:            FlavorPostgres,
 			placeholder:       "unused",
-			expectedStatement: `AND CAST("documents"."text" AS CHAR) ~ CAST("documents"."regex_pattern" AS CHAR)`,
+			expectedStatement: `AND CAST("documents"."text" AS TEXT) ~ CAST("documents"."regex_pattern" AS TEXT)`,
 			expectedParams:    map[string]string{},
 			expectError:       false,
 		},
@@ -2041,7 +2052,7 @@ func TestCriterionToInClause(t *testing.T) {
 			defaultTable:      "products",
 			flavor:            FlavorPostgres,
 			placeholder:       "cat",
-			expectedStatement: `AND CAST("products"."category" AS CHAR) IN (CAST(:cat_0 AS CHAR), CAST(:cat_1 AS CHAR), CAST(:cat_2 AS CHAR))`,
+			expectedStatement: `AND CAST("products"."category" AS TEXT) IN (CAST(:cat_0 AS TEXT), CAST(:cat_1 AS TEXT), CAST(:cat_2 AS TEXT))`,
 			expectedParams:    map[string]string{"cat_0": "electronics", "cat_1": "books", "cat_2": "toys"},
 			expectError:       false,
 		},
@@ -2396,7 +2407,7 @@ func TestCriterionToSqlClause(t *testing.T) {
 			placeholder:       "username",
 			useCollation:      false,
 			castType:          "",
-			expectedStatement: `AND CAST("users"."username" AS CHAR) =  CAST(:username AS CHAR)`,
+			expectedStatement: `AND CAST("users"."username" AS TEXT) =  CAST(:username AS TEXT)`,
 			expectedParams:    map[string]string{"username": "admin"},
 			expectError:       false,
 		},

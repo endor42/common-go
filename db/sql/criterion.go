@@ -11,11 +11,25 @@ import (
 
 const (
 	DecimalCast  = "DECIMAL(65,0)"
-	StringCast   = "CHAR"
+	StringCast   = "CHAR" // Deprecated: Use getStringCastType(flavor) instead for flavor-aware casting
 	DateTimeCast = "DATETIME"
 	DateCast     = "DATE"
 	TimeCast     = "TIME"
 )
+
+// getStringCastType returns the appropriate string cast type based on the database flavor.
+// PostgreSQL: Uses TEXT to avoid CHAR(1) truncation issue
+// MySQL/BigQuery: Uses CHAR for compatibility
+func getStringCastType(flavor string) string {
+	switch flavor {
+	case FlavorPostgres:
+		return "TEXT"
+	case FlavorMysql, FlavorBigQuery:
+		return "CHAR"
+	default:
+		return "CHAR"
+	}
+}
 
 // CriterionToBooleanClause converts a StringCriterion to a SQL WHERE clause.
 // The fieldMap parameter maps field names to table names.
@@ -133,8 +147,8 @@ func CriterionToDirectClause(criterion *data.StringCriterion, fieldMap map[strin
 
 	// Now we need to check if criterion.Value is numeric or string
 	// If it's a number, we will need to cast the field to DECIMAL(65,0)
-	// If it's a string, we will need to cast as CHAR
-	castType := StringCast
+	// If it's a string, we will need to cast as CHAR (or TEXT for PostgreSQL)
+	castType := getStringCastType(flavor)
 	// Check value type
 	if _, err := strconv.Atoi(criterion.Value); err == nil {
 		castType = DecimalCast
@@ -204,22 +218,39 @@ func CriterionToRelativeClause(criterion *data.StringCriterion, fieldMap map[str
 		comparand = GetSafeFieldName(criterion.Value, fieldMap, defaultTable, flavor)
 	}
 
+	// Convert criterion.Key into a safe field name using fieldMap
+	// Check if the key is a valid aggregate expression first
+	var safeFieldName string
+	isAggregate := isValidAggregateExpression(criterion.Key)
+
+	if isAggregate {
+		// Use aggregate expression as-is (don't quote or qualify)
+		safeFieldName = criterion.Key
+	} else {
+		// Regular field - use safe field name with table qualification
+		safeFieldName = GetSafeFieldName(criterion.Key, fieldMap, defaultTable, flavor)
+	}
+
 	// Determine the cast type
 	// If castType is not provided (empty string), auto-detect it for value comparisons
 	if castType == "" {
 		if criterion.Type == data.CriterionTypeValue {
 			// For value comparisons, detect the type from the value
-			castType = detectValueType(criterion.Value)
+			castType = detectValueType(criterion.Value, flavor)
 		}
 		// For field-to-field comparisons, leave castType empty (no casting)
 		// This trusts that both fields are of compatible types in the database schema
 	}
 
-	// Convert criterion.Key into a safe field name using fieldMap
-	safeFieldName := GetSafeFieldName(criterion.Key, fieldMap, defaultTable, flavor)
-
-	// Build the SQL statement using the helper function
-	c.Statement = buildRelativeClause(safeFieldName, comparand, op, castType, getCriterionLogic(criterion))
+	// Build the SQL statement
+	// For aggregate expressions, don't cast the aggregate itself, only the comparand
+	if isAggregate && castType != "" {
+		// Special handling for aggregates: don't cast the aggregate, only the comparand
+		c.Statement = getCriterionLogic(criterion) + " " + safeFieldName + " " + op + " CAST(" + comparand + " AS " + castType + ")"
+	} else {
+		// Regular field or no casting needed
+		c.Statement = buildRelativeClause(safeFieldName, comparand, op, castType, getCriterionLogic(criterion))
+	}
 
 	return c, nil
 }
@@ -412,7 +443,7 @@ func CriterionToContainsClause(criterion *data.StringCriterion, fieldMap map[str
 	safeFieldName := GetSafeFieldName(criterion.Key, fieldMap, defaultTable, flavor)
 
 	// Build the SQL statement using the helper function
-	c.Statement = buildContainsClause(safeFieldName, comparand, op, StringCast, collate, getCriterionLogic(criterion), useCollation, caseSensitive)
+	c.Statement = buildContainsClause(safeFieldName, comparand, op, getStringCastType(flavor), collate, getCriterionLogic(criterion), useCollation, caseSensitive)
 
 	return c, nil
 }
@@ -483,7 +514,7 @@ func CriterionToBeginsClause(criterion *data.StringCriterion, fieldMap map[strin
 	safeFieldName := GetSafeFieldName(criterion.Key, fieldMap, defaultTable, flavor)
 
 	// Build the SQL statement using the helper function
-	c.Statement = buildBeginsClause(safeFieldName, comparand, op, StringCast, collate, getCriterionLogic(criterion), useCollation, caseSensitive)
+	c.Statement = buildBeginsClause(safeFieldName, comparand, op, getStringCastType(flavor), collate, getCriterionLogic(criterion), useCollation, caseSensitive)
 
 	return c, nil
 }
@@ -560,8 +591,8 @@ func CriterionToRegexClause(criterion *data.StringCriterion, fieldMap map[string
 	safeFieldName := GetSafeFieldName(criterion.Key, fieldMap, defaultTable, flavor)
 
 	// Build the SQL clause using the helper function
-	// Regex operations always work on strings, so we use StringCast (CHAR)
-	c.Statement = buildRegexClause(safeFieldName, comparand, StringCast, getCriterionLogic(criterion), flavor)
+	// Regex operations always work on strings, so we use flavor-aware string cast
+	c.Statement = buildRegexClause(safeFieldName, comparand, getStringCastType(flavor), getCriterionLogic(criterion), flavor)
 
 	return c, nil
 }
@@ -572,8 +603,8 @@ func CriterionToRegexClause(criterion *data.StringCriterion, fieldMap map[string
 // - DateTime values (YYYY-MM-DD HH:MM:SS, with optional microseconds) -> DateTimeCast
 // - Date values (YYYY-MM-DD) -> DateCast
 // - Time values (HH:MM:SS, with optional microseconds) -> TimeCast
-// - Everything else -> StringCast
-func detectValueType(value string) string {
+// - Everything else -> flavor-aware string cast (TEXT for PostgreSQL, CHAR for MySQL/BigQuery)
+func detectValueType(value string, flavor string) string {
 	// Trim whitespace
 	value = strings.TrimSpace(value)
 
@@ -603,8 +634,8 @@ func detectValueType(value string) string {
 		return TimeCast
 	}
 
-	// Default to string
-	return StringCast
+	// Default to flavor-aware string cast
+	return getStringCastType(flavor)
 }
 
 // CriterionToInClause converts a StringCriterion to a SQL WHERE clause for IN operators.
@@ -671,10 +702,10 @@ func CriterionToInClause(criterion *data.StringCriterion, fieldMap map[string]st
 	// Build the IN clause based on type (value or field)
 	if criterion.Type == data.CriterionTypeValue {
 		// Value type: Create numbered placeholders
-		c.Statement = buildInClauseWithValues(safeFieldName, values, op, StringCast, getCriterionLogic(criterion), placeholder, caseSensitive, c.Parameters)
+		c.Statement = buildInClauseWithValues(safeFieldName, values, op, getStringCastType(flavor), getCriterionLogic(criterion), placeholder, caseSensitive, c.Parameters)
 	} else {
 		// Field type: Convert field names to safe field names
-		c.Statement = buildInClauseWithFields(safeFieldName, values, op, StringCast, getCriterionLogic(criterion), fieldMap, defaultTable, flavor, caseSensitive)
+		c.Statement = buildInClauseWithFields(safeFieldName, values, op, getStringCastType(flavor), getCriterionLogic(criterion), fieldMap, defaultTable, flavor, caseSensitive)
 	}
 
 	return c, nil

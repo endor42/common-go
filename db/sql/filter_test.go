@@ -898,7 +898,7 @@ func TestBuildFilterSql(t *testing.T) {
 			flavor:            FlavorPostgres,
 			useCollation:      false,
 			castType:          "",
-			expectedStatement: `WHERE CAST("users"."username" AS CHAR) =  CAST(:filter_0_criterion_0_username AS CHAR)`,
+			expectedStatement: `WHERE CAST("users"."username" AS TEXT) =  CAST(:filter_0_criterion_0_username AS TEXT)`,
 			expectedParams:    map[string]string{"filter_0_criterion_0_username": "admin"},
 			expectError:       false,
 		},

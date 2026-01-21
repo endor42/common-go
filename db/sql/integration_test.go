@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,6 +21,18 @@ var (
 	mysqlDB    *sql.DB
 	postgresDB *sql.DB
 )
+
+// substituteNamedParameters replaces named parameters in SQL with their values
+// WARNING: This is only safe for testing with controlled data. DO NOT use in production!
+// For production, use sqlx.NamedQuery or similar libraries that properly handle parameters.
+func substituteNamedParameters(sqlQuery string, parameters map[string]string) string {
+	result := sqlQuery
+	for key, value := range parameters {
+		// Replace :key with 'value' (quoted for SQL)
+		result = strings.ReplaceAll(result, ":"+key, "'"+value+"'")
+	}
+	return result
+}
 
 // TestMain sets up the database connections for integration tests
 func TestMain(m *testing.M) {
@@ -254,6 +267,286 @@ func TestMySQLWithLimitOffset(t *testing.T) {
 
 			if count != tt.expectedCount {
 				t.Errorf("Expected %d rows, got %d", tt.expectedCount, count)
+			}
+		})
+	}
+}
+
+// TestMySQLPaginationWithDataVerification tests LIMIT and OFFSET with actual data verification
+// This ensures that pagination returns the correct rows in the correct order
+func TestMySQLPaginationWithDataVerification(t *testing.T) {
+	// Test data in mysql_init.sql has 5 users:
+	// 1. John Doe, john@example.com
+	// 2. Jane Smith, jane@example.com
+	// 3. Bob Johnson, bob@example.com
+	// 4. Alice Williams, alice@example.com
+	// 5. Charlie Brown, charlie@example.com
+
+	tests := []struct {
+		name           string
+		limit          int
+		offset         int
+		expectedNames  []string
+		expectedEmails []string
+	}{
+		{
+			name:           "first page - LIMIT 2",
+			limit:          2,
+			offset:         0,
+			expectedNames:  []string{"John Doe", "Jane Smith"},
+			expectedEmails: []string{"john@example.com", "jane@example.com"},
+		},
+		{
+			name:           "second page - LIMIT 2 OFFSET 2",
+			limit:          2,
+			offset:         2,
+			expectedNames:  []string{"Bob Johnson", "Alice Williams"},
+			expectedEmails: []string{"bob@example.com", "alice@example.com"},
+		},
+		{
+			name:           "third page - LIMIT 2 OFFSET 4",
+			limit:          2,
+			offset:         4,
+			expectedNames:  []string{"Charlie Brown"},
+			expectedEmails: []string{"charlie@example.com"},
+		},
+		{
+			name:           "single row - LIMIT 1 OFFSET 2",
+			limit:          1,
+			offset:         2,
+			expectedNames:  []string{"Bob Johnson"},
+			expectedEmails: []string{"bob@example.com"},
+		},
+		{
+			name:           "middle rows - LIMIT 3 OFFSET 1",
+			limit:          3,
+			offset:         1,
+			expectedNames:  []string{"Jane Smith", "Bob Johnson", "Alice Williams"},
+			expectedEmails: []string{"jane@example.com", "bob@example.com", "alice@example.com"},
+		},
+		{
+			name:           "all rows - LIMIT 10 OFFSET 0",
+			limit:          10,
+			offset:         0,
+			expectedNames:  []string{"John Doe", "Jane Smith", "Bob Johnson", "Alice Williams", "Charlie Brown"},
+			expectedEmails: []string{"john@example.com", "jane@example.com", "bob@example.com", "alice@example.com", "charlie@example.com"},
+		},
+		{
+			name:           "beyond data - LIMIT 2 OFFSET 10",
+			limit:          2,
+			offset:         10,
+			expectedNames:  []string{},
+			expectedEmails: []string{},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Build query with specific fields and ordering by id to ensure consistent results
+			displays := []*data.Display{
+				{Field: "id", Alias: ""},
+				{Field: "name", Alias: ""},
+				{Field: "email", Alias: ""},
+			}
+
+			sort := &data.Sort{Field: "id", Direction: "ASC"}
+
+			q := &QueryBuilder{
+				Flavor:   FlavorMysql,
+				Table:    "users",
+				Displays: displays,
+				Sorts:    []*data.Sort{sort},
+				Limit:    tt.limit,
+				Offset:   tt.offset,
+			}
+
+			sqlQuery := q.GetSql()
+
+			rows, err := mysqlDB.Query(sqlQuery)
+			if err != nil {
+				t.Fatalf("Failed to execute query: %v\nSQL: %s", err, sqlQuery)
+			}
+			defer rows.Close()
+
+			var actualNames []string
+			var actualEmails []string
+
+			for rows.Next() {
+				var id int
+				var name, email string
+				err := rows.Scan(&id, &name, &email)
+				if err != nil {
+					t.Fatalf("Failed to scan row: %v", err)
+				}
+				actualNames = append(actualNames, name)
+				actualEmails = append(actualEmails, email)
+			}
+
+			// Verify count
+			if len(actualNames) != len(tt.expectedNames) {
+				t.Errorf("Expected %d rows, got %d", len(tt.expectedNames), len(actualNames))
+			}
+
+			// Verify names
+			for i, expectedName := range tt.expectedNames {
+				if i >= len(actualNames) {
+					t.Errorf("Missing row %d: expected name %q", i, expectedName)
+					continue
+				}
+				if actualNames[i] != expectedName {
+					t.Errorf("Row %d: expected name %q, got %q", i, expectedName, actualNames[i])
+				}
+			}
+
+			// Verify emails
+			for i, expectedEmail := range tt.expectedEmails {
+				if i >= len(actualEmails) {
+					t.Errorf("Missing row %d: expected email %q", i, expectedEmail)
+					continue
+				}
+				if actualEmails[i] != expectedEmail {
+					t.Errorf("Row %d: expected email %q, got %q", i, expectedEmail, actualEmails[i])
+				}
+			}
+		})
+	}
+}
+
+// TestMySQLPaginationWithReverseOrdering tests LIMIT and OFFSET with DESC ordering
+// This ensures that pagination works correctly in reverse order
+func TestMySQLPaginationWithReverseOrdering(t *testing.T) {
+	// Test data in reverse order (ORDER BY id DESC):
+	// 1. Charlie Brown, charlie@example.com (id=5)
+	// 2. Alice Williams, alice@example.com (id=4)
+	// 3. Bob Johnson, bob@example.com (id=3)
+	// 4. Jane Smith, jane@example.com (id=2)
+	// 5. John Doe, john@example.com (id=1)
+
+	tests := []struct {
+		name           string
+		limit          int
+		offset         int
+		expectedNames  []string
+		expectedEmails []string
+	}{
+		{
+			name:           "first page DESC - LIMIT 2",
+			limit:          2,
+			offset:         0,
+			expectedNames:  []string{"Charlie Brown", "Alice Williams"},
+			expectedEmails: []string{"charlie@example.com", "alice@example.com"},
+		},
+		{
+			name:           "second page DESC - LIMIT 2 OFFSET 2",
+			limit:          2,
+			offset:         2,
+			expectedNames:  []string{"Bob Johnson", "Jane Smith"},
+			expectedEmails: []string{"bob@example.com", "jane@example.com"},
+		},
+		{
+			name:           "third page DESC - LIMIT 2 OFFSET 4",
+			limit:          2,
+			offset:         4,
+			expectedNames:  []string{"John Doe"},
+			expectedEmails: []string{"john@example.com"},
+		},
+		{
+			name:           "single row DESC - LIMIT 1 OFFSET 2",
+			limit:          1,
+			offset:         2,
+			expectedNames:  []string{"Bob Johnson"},
+			expectedEmails: []string{"bob@example.com"},
+		},
+		{
+			name:           "middle rows DESC - LIMIT 3 OFFSET 1",
+			limit:          3,
+			offset:         1,
+			expectedNames:  []string{"Alice Williams", "Bob Johnson", "Jane Smith"},
+			expectedEmails: []string{"alice@example.com", "bob@example.com", "jane@example.com"},
+		},
+		{
+			name:           "all rows DESC - LIMIT 10 OFFSET 0",
+			limit:          10,
+			offset:         0,
+			expectedNames:  []string{"Charlie Brown", "Alice Williams", "Bob Johnson", "Jane Smith", "John Doe"},
+			expectedEmails: []string{"charlie@example.com", "alice@example.com", "bob@example.com", "jane@example.com", "john@example.com"},
+		},
+		{
+			name:           "beyond data DESC - LIMIT 2 OFFSET 10",
+			limit:          2,
+			offset:         10,
+			expectedNames:  []string{},
+			expectedEmails: []string{},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Build query with DESC ordering
+			displays := []*data.Display{
+				{Field: "id", Alias: ""},
+				{Field: "name", Alias: ""},
+				{Field: "email", Alias: ""},
+			}
+
+			sort := &data.Sort{Field: "id", Direction: "DESC"}
+
+			q := &QueryBuilder{
+				Flavor:   FlavorMysql,
+				Table:    "users",
+				Displays: displays,
+				Sorts:    []*data.Sort{sort},
+				Limit:    tt.limit,
+				Offset:   tt.offset,
+			}
+
+			sqlQuery := q.GetSql()
+
+			rows, err := mysqlDB.Query(sqlQuery)
+			if err != nil {
+				t.Fatalf("Failed to execute query: %v\nSQL: %s", err, sqlQuery)
+			}
+			defer rows.Close()
+
+			var actualNames []string
+			var actualEmails []string
+
+			for rows.Next() {
+				var id int
+				var name, email string
+				err := rows.Scan(&id, &name, &email)
+				if err != nil {
+					t.Fatalf("Failed to scan row: %v", err)
+				}
+				actualNames = append(actualNames, name)
+				actualEmails = append(actualEmails, email)
+			}
+
+			// Verify count
+			if len(actualNames) != len(tt.expectedNames) {
+				t.Errorf("Expected %d rows, got %d", len(tt.expectedNames), len(actualNames))
+			}
+
+			// Verify names
+			for i, expectedName := range tt.expectedNames {
+				if i >= len(actualNames) {
+					t.Errorf("Missing row %d: expected name %q", i, expectedName)
+					continue
+				}
+				if actualNames[i] != expectedName {
+					t.Errorf("Row %d: expected name %q, got %q", i, expectedName, actualNames[i])
+				}
+			}
+
+			// Verify emails
+			for i, expectedEmail := range tt.expectedEmails {
+				if i >= len(actualEmails) {
+					t.Errorf("Missing row %d: expected email %q", i, expectedEmail)
+					continue
+				}
+				if actualEmails[i] != expectedEmail {
+					t.Errorf("Row %d: expected email %q, got %q", i, expectedEmail, actualEmails[i])
+				}
 			}
 		})
 	}
@@ -771,8 +1064,9 @@ func TestMySQLWithFiltersActiveCustomersWithHighAssets(t *testing.T) {
 	q.Offset = 0
 
 	// Create filter for active customers with assets > 100000
+	// Note: is_active is BOOLEAN in MySQL, stored as TINYINT(1) with values 0 or 1
 	filter := data.NewFilter() // AND logic by default
-	isActiveCriterion, _ := data.NewStringCriterion("is_active", data.CriterionOpEq, "true")
+	isActiveCriterion, _ := data.NewStringCriterion("is_active", data.CriterionOpEq, "1")
 	assetsCriterion, _ := data.NewStringCriterion("assets", data.CriterionOpGt, "100000")
 	filter.Criteria = []data.Criterion{isActiveCriterion, assetsCriterion}
 	q.Filters = []*data.Filter{filter}
@@ -780,13 +1074,14 @@ func TestMySQLWithFiltersActiveCustomersWithHighAssets(t *testing.T) {
 	sqlQuery := q.GetSql()
 	// Expected SQL with WHERE clause
 	// BuildFilterSql adds CAST for type safety and parentheses for grouping
-	expectedSQL := "SELECT * FROM `customers` WHERE (CAST(`customers`.`is_active` AS CHAR) =  CAST(:filter_0_criterion_0_is_active AS CHAR) AND CAST(`customers`.`assets` AS DECIMAL(65,0)) > CAST(:filter_0_criterion_1_assets AS DECIMAL(65,0))) LIMIT 50 OFFSET 0"
+	// Note: is_active uses DECIMAL cast because we're comparing with "1" (numeric value)
+	expectedSQL := "SELECT * FROM `customers` WHERE (CAST(`customers`.`is_active` AS DECIMAL(65,0)) =  CAST(:filter_0_criterion_0_is_active AS DECIMAL(65,0)) AND CAST(`customers`.`assets` AS DECIMAL(65,0)) > CAST(:filter_0_criterion_1_assets AS DECIMAL(65,0))) LIMIT 50 OFFSET 0"
 
 	if sqlQuery != expectedSQL {
 		t.Errorf("Expected SQL: %q, got: %q", expectedSQL, sqlQuery)
 	}
 
-	// TODO: Once filters are wired, execute the query and verify results
+	// Execute query and verify results
 	// Expected customers with is_active=TRUE and assets > 100000:
 	// From Amsterdam/Rotterdam (20 customers):
 	//   CUS01 (125000), CUS03 (250000), CUS07 (310000), CUS12 (145000), CUS15 (420000), CUS17 (195000)
@@ -796,20 +1091,26 @@ func TestMySQLWithFiltersActiveCustomersWithHighAssets(t *testing.T) {
 	//   Note: CUS30 has 105000 but is INACTIVE, so excluded
 	// Total expected: 14 customers
 
-	// rows, err := mysqlDB.Query(sqlQuery, q.Parameters)
-	// if err != nil {
-	// 	t.Fatalf("Failed to execute query: %v", err)
-	// }
-	// defer rows.Close()
-	//
-	// count := 0
-	// for rows.Next() {
-	// 	count++
-	// }
-	//
-	// if count != 14 {
-	// 	t.Errorf("Expected 14 active customers with assets > 100000, got %d", count)
-	// }
+	// Substitute named parameters for MySQL execution
+	execSQL := substituteNamedParameters(sqlQuery, q.Parameters)
+
+	t.Logf("Executing SQL: %s", execSQL)
+	t.Logf("Parameters: %v", q.Parameters)
+
+	rows, err := mysqlDB.Query(execSQL)
+	if err != nil {
+		t.Fatalf("Failed to execute query: %v\nSQL: %s", err, execSQL)
+	}
+	defer rows.Close()
+
+	count := 0
+	for rows.Next() {
+		count++
+	}
+
+	if count != 14 {
+		t.Errorf("Expected 14 active customers with assets > 100000, got %d\nSQL: %s", count, execSQL)
+	}
 }
 
 // TestPostgreSQLWithFiltersActiveCustomersWithHighAssets tests filtering active customers with assets > 100000
@@ -822,6 +1123,8 @@ func TestPostgreSQLWithFiltersActiveCustomersWithHighAssets(t *testing.T) {
 	q.Offset = 0
 
 	// Create filter for active customers with assets > 100000
+	// Note: is_active is BOOLEAN in PostgreSQL, stored as true/false
+	// PostgreSQL requires 'true' for boolean comparison (cannot cast BOOLEAN to DECIMAL)
 	filter := data.NewFilter() // AND logic by default
 	isActiveCriterion, _ := data.NewStringCriterion("is_active", data.CriterionOpEq, "true")
 	assetsCriterion, _ := data.NewStringCriterion("assets", data.CriterionOpGt, "100000")
@@ -831,29 +1134,36 @@ func TestPostgreSQLWithFiltersActiveCustomersWithHighAssets(t *testing.T) {
 	sqlQuery := q.GetSql()
 	// Expected SQL with WHERE clause
 	// BuildFilterSql adds CAST for type safety and parentheses for grouping
-	expectedSQL := "SELECT * FROM \"customers\" WHERE (CAST(\"customers\".\"is_active\" AS CHAR) =  CAST(:filter_0_criterion_0_is_active AS CHAR) AND CAST(\"customers\".\"assets\" AS DECIMAL(65,0)) > CAST(:filter_0_criterion_1_assets AS DECIMAL(65,0))) LIMIT 50 OFFSET 0"
+	// Note: PostgreSQL uses TEXT for string casts (not CHAR which truncates to CHAR(1))
+	expectedSQL := "SELECT * FROM \"customers\" WHERE (CAST(\"customers\".\"is_active\" AS TEXT) =  CAST(:filter_0_criterion_0_is_active AS TEXT) AND CAST(\"customers\".\"assets\" AS DECIMAL(65,0)) > CAST(:filter_0_criterion_1_assets AS DECIMAL(65,0))) LIMIT 50 OFFSET 0"
 
 	if sqlQuery != expectedSQL {
 		t.Errorf("Expected SQL: %q, got: %q", expectedSQL, sqlQuery)
 	}
 
-	// TODO: Once filters are wired, execute the query and verify results
+	// Execute query and verify results
 	// Expected: 14 active customers with assets > 100000 (same as MySQL test)
 
-	// rows, err := postgresDB.Query(sqlQuery, q.Parameters)
-	// if err != nil {
-	// 	t.Fatalf("Failed to execute query: %v", err)
-	// }
-	// defer rows.Close()
-	//
-	// count := 0
-	// for rows.Next() {
-	// 	count++
-	// }
-	//
-	// if count != 14 {
-	// 	t.Errorf("Expected 14 active customers with assets > 100000, got %d", count)
-	// }
+	// Substitute named parameters for PostgreSQL execution
+	execSQL := substituteNamedParameters(sqlQuery, q.Parameters)
+
+	t.Logf("Executing SQL: %s", execSQL)
+	t.Logf("Parameters: %v", q.Parameters)
+
+	rows, err := postgresDB.Query(execSQL)
+	if err != nil {
+		t.Fatalf("Failed to execute query: %v\nSQL: %s", err, execSQL)
+	}
+	defer rows.Close()
+
+	count := 0
+	for rows.Next() {
+		count++
+	}
+
+	if count != 14 {
+		t.Errorf("Expected 14 active customers with assets > 100000, got %d\nSQL: %s", count, execSQL)
+	}
 }
 
 // TestMySQLWithJoinAndFilters tests JOIN with multiple filters and field mapping
@@ -913,8 +1223,8 @@ func TestMySQLWithJoinAndFilters(t *testing.T) {
 	// Filter 2: cities.name equals "Rotterdam"
 	cityCriterion, _ := data.NewStringCriterion("cities.name", data.CriterionOpEq, "Rotterdam")
 
-	// Filter 3: is_active equals true
-	activeCriterion, _ := data.NewStringCriterion("is_active", data.CriterionOpEq, "true")
+	// Filter 3: is_active equals 1 (MySQL stores BOOLEAN as TINYINT(1))
+	activeCriterion, _ := data.NewStringCriterion("is_active", data.CriterionOpEq, "1")
 
 	filter.Criteria = []data.Criterion{bioCriterion, cityCriterion, activeCriterion}
 	q.Filters = []*data.Filter{filter}
@@ -929,14 +1239,14 @@ func TestMySQLWithJoinAndFilters(t *testing.T) {
 		" INNER JOIN `customers_profiles` ON `customers`.`id` = `customers_profiles`.`customer_id`" +
 		" WHERE (LOWER(CAST(`customers_profiles`.`bio` AS CHAR)) LIKE  LOWER(CONCAT('%', CAST(:filter_0_criterion_0_bio AS CHAR), '%'))" +
 		" AND CAST(`cities`.`name` AS CHAR) =  CAST(:filter_0_criterion_1_cities.name AS CHAR)" +
-		" AND CAST(`customers`.`is_active` AS CHAR) =  CAST(:filter_0_criterion_2_is_active AS CHAR))" +
+		" AND CAST(`customers`.`is_active` AS DECIMAL(65,0)) =  CAST(:filter_0_criterion_2_is_active AS DECIMAL(65,0)))" +
 		" LIMIT 50 OFFSET 0"
 
 	if sqlQuery != expectedSQL {
 		t.Errorf("Expected SQL: %q, got: %q", expectedSQL, sqlQuery)
 	}
 
-	// TODO: Once filters are wired, execute the query and verify results
+	// Execute query and verify results
 	// Expected: 4 customers (all active Rotterdam residents with "oper" in bio)
 	// - CUS16 - Lars van Leeuwen: "Backend developer..." (contains "oper")
 	// - CUS17 - Sanne Dekker: "Site reliability operator..." (contains "oper")
@@ -944,54 +1254,61 @@ func TestMySQLWithJoinAndFilters(t *testing.T) {
 	// - CUS20 - Sem de Wit: "Cloud developer..." (contains "oper")
 	// Note: CUS19 (Lotte Vermeer) is excluded because is_active = FALSE
 
-	// rows, err := mysqlDB.Query(sqlQuery, q.Parameters)
-	// if err != nil {
-	// 	t.Fatalf("Failed to execute query: %v", err)
-	// }
-	// defer rows.Close()
-	//
-	// expectedCustomers := map[string]bool{
-	// 	"CUS16": false, // Lars van Leeuwen
-	// 	"CUS17": false, // Sanne Dekker
-	// 	"CUS18": false, // Thijs Brouwer
-	// 	"CUS20": false, // Sem de Wit
-	// }
-	//
-	// count := 0
-	// var customerID, firstName, lastName, dob, cityName, bio string
-	// for rows.Next() {
-	// 	err := rows.Scan(&customerID, &firstName, &lastName, &dob, &cityName, &bio)
-	// 	if err != nil {
-	// 		t.Fatalf("Failed to scan row: %v", err)
-	// 	}
-	// 	count++
-	//
-	// 	// Verify the result is one of the expected customers
-	// 	if _, ok := expectedCustomers[customerID]; !ok {
-	// 		t.Errorf("Unexpected customer: %s", customerID)
-	// 	} else {
-	// 		expectedCustomers[customerID] = true
-	// 	}
-	//
-	// 	// Verify common criteria
-	// 	if cityName != "Rotterdam" {
-	// 		t.Errorf("Expected city 'Rotterdam', got %s for customer %s", cityName, customerID)
-	// 	}
-	// 	if !strings.Contains(strings.ToLower(bio), "oper") {
-	// 		t.Errorf("Expected bio to contain 'oper', got: %s for customer %s", bio, customerID)
-	// 	}
-	// }
-	//
-	// if count != 4 {
-	// 	t.Errorf("Expected 4 customers matching criteria, got %d", count)
-	// }
-	//
-	// // Verify all expected customers were found
-	// for custID, found := range expectedCustomers {
-	// 	if !found {
-	// 		t.Errorf("Expected customer %s was not found in results", custID)
-	// 	}
-	// }
+	// Substitute named parameters for MySQL execution
+	execSQL := substituteNamedParameters(sqlQuery, q.Parameters)
+
+	t.Logf("Executing SQL: %s", execSQL)
+	t.Logf("Parameters: %v", q.Parameters)
+
+	rows, err := mysqlDB.Query(execSQL)
+	if err != nil {
+		t.Fatalf("Failed to execute query: %v\nSQL: %s", err, execSQL)
+	}
+	defer rows.Close()
+
+	expectedCustomers := map[string]bool{
+		"CUS16": false, // Lars van Leeuwen
+		"CUS17": false, // Sanne Dekker
+		"CUS18": false, // Thijs Brouwer
+		"CUS20": false, // Sem de Wit
+	}
+
+	count := 0
+	var customerID, firstName, lastName, dob, cityName, bio string
+	for rows.Next() {
+		err := rows.Scan(&customerID, &firstName, &lastName, &dob, &cityName, &bio)
+		if err != nil {
+			t.Fatalf("Failed to scan row: %v", err)
+		}
+		count++
+
+		// Verify the result is one of the expected customers
+		if _, ok := expectedCustomers[customerID]; !ok {
+			t.Errorf("Unexpected customer: %s", customerID)
+		} else {
+			expectedCustomers[customerID] = true
+			t.Logf("✓ Found expected customer: %s - %s %s (city: %s)", customerID, firstName, lastName, cityName)
+		}
+
+		// Verify common criteria
+		if cityName != "Rotterdam" {
+			t.Errorf("Expected city 'Rotterdam', got %s for customer %s", cityName, customerID)
+		}
+		if !strings.Contains(strings.ToLower(bio), "oper") {
+			t.Errorf("Expected bio to contain 'oper', got: %s for customer %s", bio, customerID)
+		}
+	}
+
+	if count != 4 {
+		t.Errorf("Expected 4 customers matching criteria, got %d\nSQL: %s", count, execSQL)
+	}
+
+	// Verify all expected customers were found
+	for custID, found := range expectedCustomers {
+		if !found {
+			t.Errorf("Expected customer %s was not found in results", custID)
+		}
+	}
 }
 
 // TestPostgreSQLWithJoinAndFilters tests JOIN with multiple filters and field mapping
@@ -1048,7 +1365,7 @@ func TestPostgreSQLWithJoinAndFilters(t *testing.T) {
 	// Filter 2: cities.name equals "Rotterdam"
 	cityCriterion, _ := data.NewStringCriterion("cities.name", data.CriterionOpEq, "Rotterdam")
 
-	// Filter 3: is_active equals true
+	// Filter 3: is_active equals 'true' (PostgreSQL casts BOOLEAN to TEXT as 'true' or 'false')
 	activeCriterion, _ := data.NewStringCriterion("is_active", data.CriterionOpEq, "true")
 
 	filter.Criteria = []data.Criterion{bioCriterion, cityCriterion, activeCriterion}
@@ -1058,20 +1375,22 @@ func TestPostgreSQLWithJoinAndFilters(t *testing.T) {
 
 	// Expected SQL with JOINs and WHERE clause (PostgreSQL flavor with double quotes)
 	// BuildFilterSql adds CAST for type safety, LOWER for case-insensitive comparison, and CONCAT for LIKE patterns
+	// Note: PostgreSQL uses TEXT for string casts (not CHAR which truncates to CHAR(1))
+	// Note: PostgreSQL casts BOOLEAN to TEXT as 'true' or 'false', so we compare with 'true'
 	expectedSQL := "SELECT \"customers\".\"id\", \"customers\".\"first_name\", \"customers\".\"last_name\", \"customers\".\"date_of_birth\" AS dob, \"cities\".\"name\" AS city_name, \"customers_profiles\".\"bio\"" +
 		" FROM \"customers\"" +
 		" INNER JOIN \"cities\" ON \"customers\".\"city_id\" = \"cities\".\"id\"" +
 		" INNER JOIN \"customers_profiles\" ON \"customers\".\"id\" = \"customers_profiles\".\"customer_id\"" +
-		" WHERE (LOWER(CAST(\"customers_profiles\".\"bio\" AS CHAR)) LIKE  LOWER(CONCAT('%', CAST(:filter_0_criterion_0_bio AS CHAR), '%'))" +
-		" AND CAST(\"cities\".\"name\" AS CHAR) =  CAST(:filter_0_criterion_1_cities.name AS CHAR)" +
-		" AND CAST(\"customers\".\"is_active\" AS CHAR) =  CAST(:filter_0_criterion_2_is_active AS CHAR))" +
+		" WHERE (LOWER(CAST(\"customers_profiles\".\"bio\" AS TEXT)) LIKE  LOWER(CONCAT('%', CAST(:filter_0_criterion_0_bio AS TEXT), '%'))" +
+		" AND CAST(\"cities\".\"name\" AS TEXT) =  CAST(:filter_0_criterion_1_cities.name AS TEXT)" +
+		" AND CAST(\"customers\".\"is_active\" AS TEXT) =  CAST(:filter_0_criterion_2_is_active AS TEXT))" +
 		" LIMIT 50 OFFSET 0"
 
 	if sqlQuery != expectedSQL {
 		t.Errorf("Expected SQL: %q, got: %q", expectedSQL, sqlQuery)
 	}
 
-	// TODO: Once filters are wired, execute the query and verify results
+	// Execute query and verify results
 	// Expected: 4 customers (all active Rotterdam residents with "oper" in bio)
 	// - CUS16 - Lars van Leeuwen: "Backend developer..." (contains "oper")
 	// - CUS17 - Sanne Dekker: "Site reliability operator..." (contains "oper")
@@ -1079,52 +1398,470 @@ func TestPostgreSQLWithJoinAndFilters(t *testing.T) {
 	// - CUS20 - Sem de Wit: "Cloud developer..." (contains "oper")
 	// Note: CUS19 (Lotte Vermeer) is excluded because is_active = FALSE
 
-	// rows, err := postgresDB.Query(sqlQuery, q.Parameters)
-	// if err != nil {
-	// 	t.Fatalf("Failed to execute query: %v", err)
-	// }
-	// defer rows.Close()
-	//
-	// expectedCustomers := map[string]bool{
-	// 	"CUS16": false, // Lars van Leeuwen
-	// 	"CUS17": false, // Sanne Dekker
-	// 	"CUS18": false, // Thijs Brouwer
-	// 	"CUS20": false, // Sem de Wit
-	// }
-	//
-	// count := 0
-	// var customerID, firstName, lastName, dob, cityName, bio string
-	// for rows.Next() {
-	// 	err := rows.Scan(&customerID, &firstName, &lastName, &dob, &cityName, &bio)
-	// 	if err != nil {
-	// 		t.Fatalf("Failed to scan row: %v", err)
-	// 	}
-	// 	count++
-	//
-	// 	// Verify the result is one of the expected customers
-	// 	if _, ok := expectedCustomers[customerID]; !ok {
-	// 		t.Errorf("Unexpected customer: %s", customerID)
-	// 	} else {
-	// 		expectedCustomers[customerID] = true
-	// 	}
-	//
-	// 	// Verify common criteria
-	// 	if cityName != "Rotterdam" {
-	// 		t.Errorf("Expected city 'Rotterdam', got %s for customer %s", cityName, customerID)
-	// 	}
-	// 	if !strings.Contains(strings.ToLower(bio), "oper") {
-	// 		t.Errorf("Expected bio to contain 'oper', got: %s for customer %s", bio, customerID)
-	// 	}
-	// }
-	//
-	// if count != 4 {
-	// 	t.Errorf("Expected 4 customers matching criteria, got %d", count)
-	// }
-	//
-	// // Verify all expected customers were found
-	// for custID, found := range expectedCustomers {
-	// 	if !found {
-	// 		t.Errorf("Expected customer %s was not found in results", custID)
-	// 	}
-	// }
+	// Substitute named parameters for PostgreSQL execution
+	execSQL := substituteNamedParameters(sqlQuery, q.Parameters)
+
+	t.Logf("Executing SQL: %s", execSQL)
+	t.Logf("Parameters: %v", q.Parameters)
+
+	rows, err := postgresDB.Query(execSQL)
+	if err != nil {
+		t.Fatalf("Failed to execute query: %v\nSQL: %s", err, execSQL)
+	}
+	defer rows.Close()
+
+	expectedCustomers := map[string]bool{
+		"CUS16": false, // Lars van Leeuwen
+		"CUS17": false, // Sanne Dekker
+		"CUS18": false, // Thijs Brouwer
+		"CUS20": false, // Sem de Wit
+	}
+
+	count := 0
+	var customerID, firstName, lastName, dob, cityName, bio string
+	for rows.Next() {
+		err := rows.Scan(&customerID, &firstName, &lastName, &dob, &cityName, &bio)
+		if err != nil {
+			t.Fatalf("Failed to scan row: %v", err)
+		}
+		count++
+
+		// Verify the result is one of the expected customers
+		if _, ok := expectedCustomers[customerID]; !ok {
+			t.Errorf("Unexpected customer: %s", customerID)
+		} else {
+			expectedCustomers[customerID] = true
+			t.Logf("✓ Found expected customer: %s - %s %s (city: %s)", customerID, firstName, lastName, cityName)
+		}
+
+		// Verify common criteria
+		if cityName != "Rotterdam" {
+			t.Errorf("Expected city 'Rotterdam', got %s for customer %s", cityName, customerID)
+		}
+		if !strings.Contains(strings.ToLower(bio), "oper") {
+			t.Errorf("Expected bio to contain 'oper', got: %s for customer %s", bio, customerID)
+		}
+	}
+
+	if count != 4 {
+		t.Errorf("Expected 4 customers matching criteria, got %d\nSQL: %s", count, execSQL)
+	}
+
+	// Verify all expected customers were found
+	for custID, found := range expectedCustomers {
+		if !found {
+			t.Errorf("Expected customer %s was not found in results", custID)
+		}
+	}
+}
+
+// ============================================================================
+// GROUP BY and HAVING Tests
+// ============================================================================
+
+// TestMySQLBasicGroupBy tests basic GROUP BY with COUNT aggregate
+// SQL Goal:
+//
+//	SELECT city_id, COUNT(id) as customer_count
+//	FROM customers
+//	GROUP BY city_id
+//
+// Expected: Groups customers by city_id with counts
+// Test data has:
+//   - CTY01 (Amsterdam): 15 customers
+//   - CTY02 (Rotterdam): 5 customers
+//   - Other cities: 20 customers distributed across 8 cities
+func TestMySQLBasicGroupBy(t *testing.T) {
+	q := NewSqlQuery("customers")
+	q.Flavor = FlavorMysql
+	q.GroupBy = []string{"city_id"}
+
+	// SELECT clause with validated aggregate function
+	cityDisplay := &data.Display{Field: "city_id", Alias: ""}
+	countDisplay := &data.Display{Field: "COUNT(id)", Alias: "customer_count"}
+	q.Displays = []*data.Display{cityDisplay, countDisplay}
+
+	expectedSQL := "SELECT `customers`.`city_id`, COUNT(id) AS customer_count FROM `customers` GROUP BY `customers`.`city_id` LIMIT 1000 OFFSET 0"
+
+	actualSQL := q.GetSql()
+	if actualSQL != expectedSQL {
+		t.Errorf("Expected SQL: %q, got: %q", expectedSQL, actualSQL)
+	}
+
+	// Execute query and verify results
+	rows, err := mysqlDB.Query(actualSQL)
+	if err != nil {
+		t.Fatalf("Failed to execute query: %v\nSQL: %s", err, actualSQL)
+	}
+	defer rows.Close()
+
+	cityCount := make(map[string]int)
+	for rows.Next() {
+		var cityID string
+		var count int
+		if err := rows.Scan(&cityID, &count); err != nil {
+			t.Fatalf("Failed to scan row: %v", err)
+		}
+		cityCount[cityID] = count
+		t.Logf("✓ City %s has %d customers", cityID, count)
+	}
+
+	// Verify counts for Amsterdam and Rotterdam
+	if cityCount["CTY01"] != 15 {
+		t.Errorf("Expected 15 customers in Amsterdam (CTY01), got %d", cityCount["CTY01"])
+	}
+	if cityCount["CTY02"] != 5 {
+		t.Errorf("Expected 5 customers in Rotterdam (CTY02), got %d", cityCount["CTY02"])
+	}
+
+	// Verify total number of cities
+	if len(cityCount) != 10 {
+		t.Errorf("Expected 10 cities total, got %d", len(cityCount))
+	}
+}
+
+// TestMySQLGroupByWithHaving tests GROUP BY with HAVING filter
+// SQL Goal:
+//
+//	SELECT city_id, COUNT(id) as customer_count
+//	FROM customers
+//	GROUP BY city_id
+//	HAVING COUNT(id) > 10
+//
+// Expected: Only cities with more than 10 customers
+// Test data: Only CTY01 (Amsterdam) has 15 customers (> 10)
+func TestMySQLGroupByWithHaving(t *testing.T) {
+	q := NewSqlQuery("customers")
+	q.Flavor = FlavorMysql
+	q.GroupBy = []string{"city_id"}
+
+	// SELECT clause with validated aggregate function
+	cityDisplay := &data.Display{Field: "city_id", Alias: ""}
+	countDisplay := &data.Display{Field: "COUNT(id)", Alias: "customer_count"}
+	q.Displays = []*data.Display{cityDisplay, countDisplay}
+
+	// HAVING clause - use aggregate expression as the criterion key
+	havingFilter := data.NewFilter()
+	// NEW APPROACH: Use the aggregate expression as the key
+	havingCriterion, _ := data.NewStringCriterion("COUNT(id)", data.CriterionOpGt, "10")
+	havingFilter.Criteria = []data.Criterion{havingCriterion}
+	q.Filters = []*data.Filter{havingFilter}
+
+	expectedSQL := "SELECT `customers`.`city_id`, COUNT(id) AS customer_count FROM `customers` GROUP BY `customers`.`city_id` HAVING COUNT(id) > CAST(:filter_0_criterion_0_COUNT(id) AS DECIMAL(65,0)) LIMIT 1000 OFFSET 0"
+
+	actualSQL := q.GetSql()
+	if actualSQL != expectedSQL {
+		t.Errorf("Expected SQL: %q, got: %q", expectedSQL, actualSQL)
+	}
+
+	// Execute query and verify results
+	// Substitute named parameters for MySQL execution
+	execSQL := substituteNamedParameters(actualSQL, q.Parameters)
+
+	t.Logf("Executing SQL: %s", execSQL)
+	t.Logf("Parameters: %v", q.Parameters)
+
+	rows, err := mysqlDB.Query(execSQL)
+	if err != nil {
+		t.Fatalf("Failed to execute query: %v\nSQL: %s", err, execSQL)
+	}
+	defer rows.Close()
+
+	count := 0
+	for rows.Next() {
+		var cityID string
+		var customerCount int
+		if err := rows.Scan(&cityID, &customerCount); err != nil {
+			t.Fatalf("Failed to scan row: %v", err)
+		}
+		count++
+
+		t.Logf("✓ City %s has %d customers (> 10)", cityID, customerCount)
+
+		// Should only be Amsterdam (CTY01) with 15 customers
+		if cityID != "CTY01" {
+			t.Errorf("Expected only CTY01 (Amsterdam), got %s", cityID)
+		}
+		if customerCount != 15 {
+			t.Errorf("Expected 15 customers for CTY01, got %d", customerCount)
+		}
+	}
+
+	if count != 1 {
+		t.Errorf("Expected 1 city with > 10 customers, got %d", count)
+	}
+}
+
+// TestMySQLWhereGroupByHaving tests WHERE + GROUP BY + HAVING combination
+// SQL Goal:
+//
+//	SELECT city_id, AVG(assets) as avg_assets
+//	FROM customers
+//	WHERE is_active = true
+//	GROUP BY city_id
+//	HAVING AVG(assets) > 100000
+//	ORDER BY avg_assets DESC
+//
+// Expected: Cities where active customers have average assets > 100,000
+func TestMySQLWhereGroupByHaving(t *testing.T) {
+	q := NewSqlQuery("customers")
+	q.Flavor = FlavorMysql
+	q.GroupBy = []string{"city_id"}
+
+	// SELECT clause with validated aggregate function
+	cityDisplay := &data.Display{Field: "city_id", Alias: ""}
+	avgDisplay := &data.Display{Field: "AVG(assets)", Alias: "avg_assets"}
+	q.Displays = []*data.Display{cityDisplay, avgDisplay}
+
+	// WHERE clause (filters rows before grouping)
+	// Note: MySQL stores BOOLEAN as TINYINT(1), so we compare with "1"
+	whereFilter := data.NewFilter()
+	isActiveCriterion, _ := data.NewStringCriterion("is_active", data.CriterionOpEq, "1")
+	whereFilter.Criteria = []data.Criterion{isActiveCriterion}
+
+	// HAVING clause (filters groups after aggregation)
+	// NEW APPROACH: Use the aggregate expression as the key
+	havingFilter := data.NewFilter()
+	avgCriterion, _ := data.NewStringCriterion("AVG(assets)", data.CriterionOpGt, "100000")
+	havingFilter.Criteria = []data.Criterion{avgCriterion}
+
+	q.Filters = []*data.Filter{whereFilter, havingFilter}
+
+	// ORDER BY - can reference the alias from SELECT
+	sort := &data.Sort{Field: "avg_assets", Direction: "DESC"}
+	q.Sorts = []*data.Sort{sort}
+
+	// Note: is_active value "1" is detected as numeric, so it uses DECIMAL cast
+	expectedSQL := "SELECT `customers`.`city_id`, AVG(assets) AS avg_assets FROM `customers` WHERE CAST(`customers`.`is_active` AS DECIMAL(65,0)) =  CAST(:filter_0_criterion_0_is_active AS DECIMAL(65,0)) GROUP BY `customers`.`city_id` HAVING AVG(assets) > CAST(:filter_1_criterion_0_AVG(assets) AS DECIMAL(65,0)) ORDER BY `avg_assets` DESC LIMIT 1000 OFFSET 0"
+
+	actualSQL := q.GetSql()
+	if actualSQL != expectedSQL {
+		t.Errorf("Expected SQL: %q, got: %q", expectedSQL, actualSQL)
+	}
+
+	// Execute query and verify results
+	// Substitute named parameters for MySQL execution
+	execSQL := substituteNamedParameters(actualSQL, q.Parameters)
+
+	t.Logf("Executing SQL: %s", execSQL)
+	t.Logf("Parameters: %v", q.Parameters)
+
+	rows, err := mysqlDB.Query(execSQL)
+	if err != nil {
+		t.Fatalf("Failed to execute query: %v\nSQL: %s", err, execSQL)
+	}
+	defer rows.Close()
+
+	// Verify results are sorted by avg_assets DESC
+	var previousAvg float64 = 999999999.0
+	count := 0
+	for rows.Next() {
+		var cityID string
+		var avgAssets float64
+		if err := rows.Scan(&cityID, &avgAssets); err != nil {
+			t.Fatalf("Failed to scan row: %v", err)
+		}
+		count++
+
+		t.Logf("✓ City %s has avg_assets = %.2f (> 100000, sorted DESC)", cityID, avgAssets)
+
+		// Verify avg_assets > 100000
+		if avgAssets <= 100000 {
+			t.Errorf("Expected avg_assets > 100000, got %f for city %s", avgAssets, cityID)
+		}
+
+		// Verify descending order
+		if avgAssets > previousAvg {
+			t.Errorf("Results not sorted correctly: %f should come before %f", previousAvg, avgAssets)
+		}
+		previousAvg = avgAssets
+	}
+
+	if count == 0 {
+		t.Errorf("Expected at least 1 city with avg_assets > 100000, got 0")
+	}
+}
+
+// TestMySQLMultipleGroupByFields tests GROUP BY with multiple fields
+// SQL Goal:
+//
+//	SELECT city_id, is_active, COUNT(*) as count, AVG(assets) as avg_assets
+//	FROM customers
+//	GROUP BY city_id, is_active
+//	HAVING COUNT(*) > 3
+//
+// Expected: Groups of city_id + is_active combinations with >3 customers
+func TestMySQLMultipleGroupByFields(t *testing.T) {
+	q := NewSqlQuery("customers")
+	q.Flavor = FlavorMysql
+	q.GroupBy = []string{"city_id", "is_active"}
+
+	// SELECT clause with multiple aggregate functions
+	displays := []*data.Display{
+		{Field: "city_id", Alias: ""},
+		{Field: "is_active", Alias: ""},
+		{Field: "COUNT(*)", Alias: "count"},         // Validated aggregate
+		{Field: "AVG(assets)", Alias: "avg_assets"}, // Validated aggregate
+	}
+	q.Displays = displays
+
+	// HAVING clause - use aggregate expression as key
+	havingFilter := data.NewFilter()
+	countCriterion, _ := data.NewStringCriterion("COUNT(*)", data.CriterionOpGt, "3")
+	havingFilter.Criteria = []data.Criterion{countCriterion}
+	q.Filters = []*data.Filter{havingFilter}
+
+	expectedSQL := "SELECT `customers`.`city_id`, `customers`.`is_active`, COUNT(*) AS count, AVG(assets) AS avg_assets FROM `customers` GROUP BY `customers`.`city_id`, `customers`.`is_active` HAVING COUNT(*) > CAST(:filter_0_criterion_0_COUNT(*) AS DECIMAL(65,0)) LIMIT 1000 OFFSET 0"
+
+	actualSQL := q.GetSql()
+	if actualSQL != expectedSQL {
+		t.Errorf("Expected SQL: %q, got: %q", expectedSQL, actualSQL)
+	}
+
+	// Execute query and verify results
+	// Substitute named parameters for MySQL execution
+	execSQL := substituteNamedParameters(actualSQL, q.Parameters)
+
+	t.Logf("Executing SQL: %s", execSQL)
+	t.Logf("Parameters: %v", q.Parameters)
+
+	rows, err := mysqlDB.Query(execSQL)
+	if err != nil {
+		t.Fatalf("Failed to execute query: %v\nSQL: %s", err, execSQL)
+	}
+	defer rows.Close()
+
+	count := 0
+	for rows.Next() {
+		var cityID string
+		var isActive bool
+		var customerCount int
+		var avgAssets float64
+		if err := rows.Scan(&cityID, &isActive, &customerCount, &avgAssets); err != nil {
+			t.Fatalf("Failed to scan row: %v", err)
+		}
+		count++
+
+		t.Logf("✓ City %s, active=%v: count=%d, avg_assets=%.2f (count > 3)", cityID, isActive, customerCount, avgAssets)
+
+		// Verify count > 3
+		if customerCount <= 3 {
+			t.Errorf("Expected count > 3, got %d for city %s, active=%v", customerCount, cityID, isActive)
+		}
+	}
+
+	// Expected groups with > 3 customers:
+	// - CTY01 (Amsterdam) + active: 13 customers
+	// - CTY01 (Amsterdam) + inactive: 2 customers (excluded, <= 3)
+	// - CTY02 (Rotterdam) + active: 4 customers
+	// - Other cities have smaller groups
+	if count < 2 {
+		t.Errorf("Expected at least 2 groups with > 3 customers, got %d", count)
+	}
+}
+
+// TestMySQLJoinGroupByHaving tests JOIN + GROUP BY + HAVING combination
+// SQL Goal:
+//
+//	SELECT cities.name, COUNT(customers.id) as customer_count
+//	FROM customers
+//	INNER JOIN cities ON customers.city_id = cities.id
+//	GROUP BY cities.name
+//	HAVING COUNT(customers.id) > 5
+//
+// Expected: Cities with more than 5 customers
+// Test data: Amsterdam (15), Rotterdam (5 - excluded), and possibly some other cities
+func TestMySQLJoinGroupByHaving(t *testing.T) {
+	q := NewSqlQuery("customers")
+	q.Flavor = FlavorMysql
+
+	// JOIN
+	join := Join{
+		Type: JoinTypeInner,
+		Owner: Member{
+			Table: "customers",
+			Field: "city_id",
+		},
+		Foreigner: Member{
+			Table: "cities",
+			Field: "id",
+		},
+	}
+	q.Joins = []Join{join}
+
+	// Field mapping
+	q.FieldMap = map[string]string{
+		"name": "cities",
+	}
+
+	// GROUP BY
+	q.GroupBy = []string{"name"} // cities.name (will be qualified via FieldMap)
+
+	// SELECT clause with validated aggregate
+	displays := []*data.Display{
+		{Field: "name", Alias: "city_name"},
+		{Field: "COUNT(customers.id)", Alias: "customer_count"},
+	}
+	q.Displays = displays
+
+	// HAVING clause - use full aggregate expression as key
+	havingFilter := data.NewFilter()
+	countCriterion, _ := data.NewStringCriterion("COUNT(customers.id)", data.CriterionOpGt, "5")
+	havingFilter.Criteria = []data.Criterion{countCriterion}
+	q.Filters = []*data.Filter{havingFilter}
+
+	expectedSQL := "SELECT `cities`.`name` AS city_name, COUNT(customers.id) AS customer_count FROM `customers` INNER JOIN `cities` ON `customers`.`city_id` = `cities`.`id` GROUP BY `cities`.`name` HAVING COUNT(customers.id) > CAST(:filter_0_criterion_0_COUNT(customers.id) AS DECIMAL(65,0)) LIMIT 1000 OFFSET 0"
+
+	actualSQL := q.GetSql()
+	if actualSQL != expectedSQL {
+		t.Errorf("Expected SQL: %q, got: %q", expectedSQL, actualSQL)
+	}
+
+	// Execute query and verify results
+	// Substitute named parameters for MySQL execution
+	execSQL := substituteNamedParameters(actualSQL, q.Parameters)
+
+	t.Logf("Executing SQL: %s", execSQL)
+	t.Logf("Parameters: %v", q.Parameters)
+
+	rows, err := mysqlDB.Query(execSQL)
+	if err != nil {
+		t.Fatalf("Failed to execute query: %v\nSQL: %s", err, execSQL)
+	}
+	defer rows.Close()
+
+	count := 0
+	foundAmsterdam := false
+	for rows.Next() {
+		var cityName string
+		var customerCount int
+		if err := rows.Scan(&cityName, &customerCount); err != nil {
+			t.Fatalf("Failed to scan row: %v", err)
+		}
+		count++
+
+		t.Logf("✓ City %s has %d customers (> 5)", cityName, customerCount)
+
+		// Verify count > 5
+		if customerCount <= 5 {
+			t.Errorf("Expected count > 5, got %d for city %s", customerCount, cityName)
+		}
+
+		// Amsterdam should definitely be in the results
+		if cityName == "Amsterdam" {
+			foundAmsterdam = true
+			if customerCount != 15 {
+				t.Errorf("Expected 15 customers in Amsterdam, got %d", customerCount)
+			}
+		}
+	}
+
+	if !foundAmsterdam {
+		t.Errorf("Expected Amsterdam in results (has 15 customers)")
+	}
+
+	// Rotterdam has exactly 5 customers, so should be excluded (> 5, not >= 5)
+	if count < 1 {
+		t.Errorf("Expected at least 1 city with > 5 customers, got %d", count)
+	}
 }
