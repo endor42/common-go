@@ -1,6 +1,9 @@
 package sql
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
 // GetSafeFieldName converts a field name to a safe, quoted SQL field name using the field map.
 // If the field is in the fieldMap, it uses the mapped table name.
@@ -79,4 +82,78 @@ func Quote(name string, flavor string) string {
 	}
 
 	return name
+}
+
+// Supported aggregate functions (whitelist for security)
+var supportedAggregateFunctions = []string{
+	"COUNT",
+	"AVG",
+	"SUM",
+	"MAX",
+	"MIN",
+}
+
+// isValidAggregateExpression checks if an expression is a valid aggregate function call.
+// It validates that:
+// 1. The expression matches the pattern: FUNCTION(field) or FUNCTION(*)
+// 2. The function is in the whitelist of supported aggregate functions
+// 3. The field name (if not *) contains only valid characters
+//
+// Examples:
+//   - "COUNT(customer_id)" → true
+//   - "COUNT(*)" → true
+//   - "AVG(assets)" → true
+//   - "COUNT(table.field)" → true (qualified field names allowed)
+//   - "INVALID(field)" → false
+//   - "COUNT(customer_id); DROP TABLE" → false
+func isValidAggregateExpression(expr string) bool {
+	// Trim whitespace
+	expr = strings.TrimSpace(expr)
+
+	// Check if expression contains parentheses
+	if !strings.Contains(expr, "(") || !strings.Contains(expr, ")") {
+		return false
+	}
+
+	// Extract function name and argument
+	openParen := strings.Index(expr, "(")
+	closeParen := strings.LastIndex(expr, ")")
+
+	if openParen == -1 || closeParen == -1 || closeParen <= openParen {
+		return false
+	}
+
+	functionName := strings.ToUpper(strings.TrimSpace(expr[:openParen]))
+	argument := strings.TrimSpace(expr[openParen+1 : closeParen])
+
+	// Check if there's anything after the closing parenthesis (potential SQL injection)
+	if closeParen < len(expr)-1 {
+		remainder := strings.TrimSpace(expr[closeParen+1:])
+		if remainder != "" {
+			return false
+		}
+	}
+
+	// Validate function name is in whitelist
+	isValidFunction := false
+	for _, validFunc := range supportedAggregateFunctions {
+		if functionName == validFunc {
+			isValidFunction = true
+			break
+		}
+	}
+
+	if !isValidFunction {
+		return false
+	}
+
+	// Allow "*" for COUNT(*)
+	if argument == "*" {
+		return functionName == "COUNT"
+	}
+
+	// Validate field name contains only alphanumeric, underscore, dot (for table.field)
+	// This prevents SQL injection
+	validFieldPattern := regexp.MustCompile(`^[a-zA-Z0-9_\.]+$`)
+	return validFieldPattern.MatchString(argument)
 }

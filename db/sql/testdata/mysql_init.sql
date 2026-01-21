@@ -90,7 +90,7 @@ INSERT INTO cities (id, name, population, established_date) VALUES
     ('CTY04', 'Berlin', 3645000, '1237-10-28'),
     ('CTY05', 'London', 8982000, '0043-01-01'),
     ('CTY06', 'Madrid', 3223000, '0852-01-01'),
-    ('CTY07', 'Rome', 2873000, '-0753-04-21'),
+    ('CTY07', 'Rome', 2873000, '0753-04-21'),
     ('CTY08', 'Vienna', 1911000, '0881-01-01'),
     ('CTY09', 'Prague', 1309000, '0885-01-01'),
     ('CTY10', 'Barcelona', 1621000, '0015-01-01');

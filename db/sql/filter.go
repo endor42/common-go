@@ -68,10 +68,10 @@ func splitFilters(filters []*data.Filter) (whereFilters, havingFilters []filterC
 			continue
 		}
 
-		// Check if any criterion in this filter has Key = "having"
+		// Check if any criterion in this filter is a HAVING criterion
 		isHavingFilter := false
 		for _, criterion := range filter.Criteria {
-			if criterion != nil && criterion.GetKey() == "having" {
+			if criterion != nil && isHavingCriterion(criterion) {
 				isHavingFilter = true
 				break
 			}
@@ -91,6 +91,22 @@ func splitFilters(filters []*data.Filter) (whereFilters, havingFilters []filterC
 	}
 
 	return whereFilters, havingFilters
+}
+
+// isHavingCriterion determines if a criterion should be in the HAVING clause.
+// A criterion is a HAVING criterion if:
+// 1. Its key is exactly "having" (legacy support), OR
+// 2. Its key is a valid aggregate expression (e.g., "COUNT(customer_id)")
+func isHavingCriterion(criterion data.Criterion) bool {
+	key := criterion.GetKey()
+
+	// Legacy support: key = "having"
+	if key == "having" {
+		return true
+	}
+
+	// Check if key is a valid aggregate expression
+	return isValidAggregateExpression(key)
 }
 
 // buildFilterClause processes a single filter and converts all its criteria to SQL.
@@ -428,6 +444,84 @@ func BuildFilterSql(filters []*data.Filter, fieldMap map[string]string, defaultT
 			zap.String("statement", statement),
 			zap.Int("parameter_count", len(result.Parameters)),
 		)
+	}
+
+	return result, nil
+}
+
+// BuildWhereSql builds only the WHERE clause from filters (excludes HAVING filters).
+// This is used when WHERE and HAVING need to be built separately (e.g., with GROUP BY).
+func BuildWhereSql(filters []*data.Filter, fieldMap map[string]string, defaultTable string, flavor string, useCollation bool, castType string, logger *zap.Logger) (*SqlClause, error) {
+	result := &SqlClause{
+		Statement:  "",
+		Parameters: make(map[string]string),
+	}
+
+	if len(filters) == 0 {
+		return result, nil
+	}
+
+	// Split filters and only use WHERE filters
+	whereFilters, _ := splitFilters(filters)
+
+	if len(whereFilters) == 0 {
+		return result, nil
+	}
+
+	// Build WHERE clause
+	whereClause, err := combineFilterClauses(whereFilters, fieldMap, defaultTable, flavor, useCollation, castType)
+	if err != nil {
+		if logger != nil {
+			logger.Error("Failed to build WHERE clause", zap.Error(err))
+		}
+		return nil, fmt.Errorf("failed to build WHERE clause: %w", err)
+	}
+
+	if whereClause != nil && whereClause.Statement != "" {
+		result.Statement = "WHERE " + whereClause.Statement
+		// Merge WHERE parameters
+		for key, value := range whereClause.Parameters {
+			result.Parameters[key] = value
+		}
+	}
+
+	return result, nil
+}
+
+// BuildHavingSql builds only the HAVING clause from filters (excludes WHERE filters).
+// This is used when WHERE and HAVING need to be built separately (e.g., with GROUP BY).
+func BuildHavingSql(filters []*data.Filter, fieldMap map[string]string, defaultTable string, flavor string, useCollation bool, castType string, logger *zap.Logger) (*SqlClause, error) {
+	result := &SqlClause{
+		Statement:  "",
+		Parameters: make(map[string]string),
+	}
+
+	if len(filters) == 0 {
+		return result, nil
+	}
+
+	// Split filters and only use HAVING filters
+	_, havingFilters := splitFilters(filters)
+
+	if len(havingFilters) == 0 {
+		return result, nil
+	}
+
+	// Build HAVING clause
+	havingClause, err := combineFilterClauses(havingFilters, fieldMap, defaultTable, flavor, useCollation, castType)
+	if err != nil {
+		if logger != nil {
+			logger.Error("Failed to build HAVING clause", zap.Error(err))
+		}
+		return nil, fmt.Errorf("failed to build HAVING clause: %w", err)
+	}
+
+	if havingClause != nil && havingClause.Statement != "" {
+		result.Statement = "HAVING " + havingClause.Statement
+		// Merge HAVING parameters
+		for key, value := range havingClause.Parameters {
+			result.Parameters[key] = value
+		}
 	}
 
 	return result, nil
