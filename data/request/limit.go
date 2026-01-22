@@ -36,16 +36,16 @@ func (l *Limit) GetDefault() int {
 	return l.default_
 }
 
-// FromRequest extracts and validates limit from HTTP request query parameters
+// LimitFromRequest extracts and validates limit from HTTP request query parameters
 // Uses default limit of 100 and max limit of 1000
 // Returns Limit with valid value (default on error) and any validation error
-func FromRequest(r *http.Request) (*Limit, error) {
-	return FromRequestWithDefaults(r, DefaultLimit, DefaultMaxLimit)
+func LimitFromRequest(r *http.Request) (*Limit, error) {
+	return LimitFromRequestWithDefaults(r, DefaultLimit, DefaultMaxLimit)
 }
 
-// FromRequestWithDefaults extracts limit with custom default and max values
+// LimitFromRequestWithDefaults extracts limit with custom default and max values
 // Returns Limit with valid value (default on error) and any validation error
-func FromRequestWithDefaults(r *http.Request, defaultLimit, maxLimit int) (*Limit, error) {
+func LimitFromRequestWithDefaults(r *http.Request, defaultLimit, maxLimit int) (*Limit, error) {
 	limit := &Limit{
 		value:    defaultLimit,
 		max:      maxLimit,
@@ -82,13 +82,13 @@ func FromRequestWithDefaults(r *http.Request, defaultLimit, maxLimit int) (*Limi
 	return limit, nil
 }
 
-// FromGinContext is a convenience function for Gin framework
+// LimitFromGinContext is a convenience function for Gin framework
 // Extracts limit from Gin context with default settings
-func FromGinContext(c *gin.Context) (*Limit, error) {
-	return FromRequest(c.Request)
+func LimitFromGinContext(c *gin.Context) (*Limit, error) {
+	return LimitFromRequest(c.Request)
 }
 
-// FromGinContextWithDefaults extracts limit from Gin context with custom defaults
-func FromGinContextWithDefaults(c *gin.Context, defaultLimit, maxLimit int) (*Limit, error) {
-	return FromRequestWithDefaults(c.Request, defaultLimit, maxLimit)
+// LimitFromGinContextWithDefaults extracts limit from Gin context with custom defaults
+func LimitFromGinContextWithDefaults(c *gin.Context, defaultLimit, maxLimit int) (*Limit, error) {
+	return LimitFromRequestWithDefaults(c.Request, defaultLimit, maxLimit)
 }

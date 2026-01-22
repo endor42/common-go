@@ -11,7 +11,7 @@ import (
 func TestFromRequest_NoLimitParameter(t *testing.T) {
 	req := httptest.NewRequest("GET", "/test", nil)
 
-	limit, err := FromRequest(req)
+	limit, err := LimitFromRequest(req)
 
 	assert.NoError(t, err)
 	assert.NotNil(t, limit)
@@ -36,7 +36,7 @@ func TestFromRequest_ValidLimit(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			req := httptest.NewRequest("GET", "/test?limit="+tt.value, nil)
 
-			limit, err := FromRequest(req)
+			limit, err := LimitFromRequest(req)
 
 			assert.NoError(t, err)
 			assert.NotNil(t, limit)
@@ -60,7 +60,7 @@ func TestFromRequest_InvalidNumeric(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			req := httptest.NewRequest("GET", "/test?limit="+tt.value, nil)
 
-			limit, err := FromRequest(req)
+			limit, err := LimitFromRequest(req)
 
 			assert.NotNil(t, limit)
 			assert.Equal(t, DefaultLimit, limit.GetLimit(), "should return default on error")
@@ -88,7 +88,7 @@ func TestFromRequest_NegativeLimit(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			req := httptest.NewRequest("GET", "/test?limit="+tt.value, nil)
 
-			limit, err := FromRequest(req)
+			limit, err := LimitFromRequest(req)
 
 			assert.NotNil(t, limit)
 			assert.Equal(t, DefaultLimit, limit.GetLimit(), "should return default on error")
@@ -101,7 +101,7 @@ func TestFromRequest_NegativeLimit(t *testing.T) {
 func TestFromRequest_ZeroLimit(t *testing.T) {
 	req := httptest.NewRequest("GET", "/test?limit=0", nil)
 
-	limit, err := FromRequest(req)
+	limit, err := LimitFromRequest(req)
 
 	assert.NotNil(t, limit)
 	assert.Equal(t, DefaultLimit, limit.GetLimit(), "should return default on error")
@@ -112,7 +112,7 @@ func TestFromRequest_ZeroLimit(t *testing.T) {
 func TestFromRequest_ExceedsMax(t *testing.T) {
 	req := httptest.NewRequest("GET", "/test?limit=5000", nil)
 
-	limit, err := FromRequest(req)
+	limit, err := LimitFromRequest(req)
 
 	assert.NotNil(t, limit)
 	assert.Equal(t, DefaultMaxLimit, limit.GetLimit(), "should cap to max limit")
@@ -125,7 +125,7 @@ func TestFromRequest_ExceedsMax(t *testing.T) {
 func TestFromRequestWithDefaults_CustomDefaults(t *testing.T) {
 	req := httptest.NewRequest("GET", "/test", nil)
 
-	limit, err := FromRequestWithDefaults(req, 50, 500)
+	limit, err := LimitFromRequestWithDefaults(req, 50, 500)
 
 	assert.NoError(t, err)
 	assert.NotNil(t, limit)
@@ -137,7 +137,7 @@ func TestFromRequestWithDefaults_CustomDefaults(t *testing.T) {
 func TestFromRequestWithDefaults_NoMaxLimit(t *testing.T) {
 	req := httptest.NewRequest("GET", "/test?limit=10000", nil)
 
-	limit, err := FromRequestWithDefaults(req, 100, NoMaxLimit)
+	limit, err := LimitFromRequestWithDefaults(req, 100, NoMaxLimit)
 
 	assert.NoError(t, err)
 	assert.NotNil(t, limit)
@@ -166,7 +166,7 @@ func TestFromGinContext_GinIntegration(t *testing.T) {
 			c, _ := gin.CreateTestContext(w)
 			c.Request = httptest.NewRequest("GET", tt.url, nil)
 
-			limit, err := FromGinContext(c)
+			limit, err := LimitFromGinContext(c)
 
 			assert.NotNil(t, limit)
 			assert.Equal(t, tt.expectedLimit, limit.GetLimit())
@@ -187,7 +187,7 @@ func TestFromGinContextWithDefaults_GinIntegration(t *testing.T) {
 	c, _ := gin.CreateTestContext(w)
 	c.Request = httptest.NewRequest("GET", "/test?limit=200", nil)
 
-	limit, err := FromGinContextWithDefaults(c, 50, 500)
+	limit, err := LimitFromGinContextWithDefaults(c, 50, 500)
 
 	assert.NoError(t, err)
 	assert.NotNil(t, limit)
