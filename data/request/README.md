@@ -369,7 +369,8 @@ type Filters struct {
 ### Methods
 
 ```go
-func (f *Filters) GetFilters() map[string]*data.Filter  // Get map of Filter objects by name
+func (f *Filters) GetFilters() []*data.Filter           // Get slice of Filter objects (matches GetSorts/GetDisplays pattern)
+func (f *Filters) GetFiltersMap() map[string]*data.Filter  // Get map of Filter objects by name
 func (f *Filters) GetItems() []*FilterItem              // Get slice of FilterItem with names
 func (f *Filters) GetFilter(name string) *data.Filter   // Get specific filter by name
 func (f *Filters) IsEmpty() bool                        // Check if empty
@@ -424,25 +425,26 @@ Filters use a 5-part directive format separated by hyphens (`-`) or colons (`:`)
 ### Examples
 
 ```go
-// Basic usage
+// Basic usage - pass to repository layer
 filters, err := request.FiltersFromRequest(r)
 if err != nil {
     log.Warn("Invalid filter parameters", zap.Error(err))
 }
 
-// Build WHERE clause
-conditions := []string{}
-for _, item := range filters.GetItems() {
-    for _, criterion := range item.Filter.Criteria {
-        conditions = append(conditions,
-            fmt.Sprintf("%s %s %s",
-                criterion.GetKey(),
-                operatorToSQL(criterion.GetOperator()),
-                criterion.GetValue()))
-    }
+// Pass directly to repository (matches GetSorts/GetDisplays pattern)
+results, err := repo.List(ctx, repository.ListFilters{
+    Filters: filters.GetFilters(), // Returns []*data.Filter
+})
+
+// Or access by name using GetFiltersMap()
+filterMap := filters.GetFiltersMap()
+if carsFilter, ok := filterMap["cars"]; ok {
+    // Process specific filter
 }
-if len(conditions) > 0 {
-    fmt.Printf("WHERE %s\n", strings.Join(conditions, " AND "))
+
+// Or iterate with names using GetItems()
+for _, item := range filters.GetItems() {
+    fmt.Printf("Filter %s has %d criteria\n", item.Name, len(item.Filter.Criteria))
 }
 
 // With defaults

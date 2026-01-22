@@ -640,7 +640,14 @@ func TestFilters_GetFilters(t *testing.T) {
 	assert.NoError(t, err)
 	assert.NotNil(t, filters)
 
-	filterMap := filters.GetFilters()
+	// Test GetFilters() - returns slice
+	filterSlice := filters.GetFilters()
+	assert.Len(t, filterSlice, 2)
+	assert.NotNil(t, filterSlice[0])
+	assert.NotNil(t, filterSlice[1])
+
+	// Test GetFiltersMap() - returns map
+	filterMap := filters.GetFiltersMap()
 	assert.Len(t, filterMap, 2)
 	assert.Contains(t, filterMap, "cars")
 	assert.Contains(t, filterMap, "dealers")
