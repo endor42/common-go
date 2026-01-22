@@ -3,6 +3,7 @@ package request
 import (
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 
 	"github.com/endor42/common-go/data"
@@ -14,24 +15,39 @@ const (
 	DefaultSortDirection = "ASC" // Default to ascending
 )
 
-// Sorts represents a collection of sort parameters
-type Sorts struct {
-	sorts []*data.Sort
+// SortItem represents a single sort with its name/index for ordering
+type SortItem struct {
+	Name string     // Name or index of the sort (for ordering)
+	Sort *data.Sort // The actual sort specification
 }
 
-// GetSorts returns the slice of Sort objects
+// Sorts represents a collection of sort parameters
+type Sorts struct {
+	items []*SortItem
+}
+
+// GetSorts returns the slice of Sort objects in the correct order
 func (s *Sorts) GetSorts() []*data.Sort {
-	return s.sorts
+	sorts := make([]*data.Sort, len(s.items))
+	for i, item := range s.items {
+		sorts[i] = item.Sort
+	}
+	return sorts
+}
+
+// GetItems returns the slice of SortItem objects with names
+func (s *Sorts) GetItems() []*SortItem {
+	return s.items
 }
 
 // IsEmpty returns true if no sorts are defined
 func (s *Sorts) IsEmpty() bool {
-	return len(s.sorts) == 0
+	return len(s.items) == 0
 }
 
 // Count returns the number of sorts
 func (s *Sorts) Count() int {
-	return len(s.sorts)
+	return len(s.items)
 }
 
 // SortsFromRequest extracts and validates sort parameters from HTTP request
@@ -48,26 +64,65 @@ func SortsFromRequest(r *http.Request) (*Sorts, error) {
 // SortsFromRequestWithDefaults extracts sorts with default fallback
 // If no sort parameters provided, uses defaultSorts
 // defaultSorts can be nil for no default sorting
+// Supports both named and unnamed parameters:
+//   - Named: ?sort[def]=name-asc&sort[abc]=created_at (ordered alphabetically by name)
+//   - Unnamed: ?sort[]=name-asc&sort[]=created_at (auto-indexed as "0", "1", etc.)
 func SortsFromRequestWithDefaults(r *http.Request, defaultSorts []*data.Sort) (*Sorts, error) {
-	// Get all "sort[]" query parameters
-	sortParams := r.URL.Query()["sort[]"]
+	query := r.URL.Query()
 
-	// If no sort parameters, use defaults
-	if len(sortParams) == 0 {
-		return &Sorts{sorts: defaultSorts}, nil
+	// Collect all sort parameters (both named and unnamed)
+	sortMap := make(map[string]string)
+	unnamedIndex := 0
+
+	// Check for unnamed parameters: sort[]
+	unnamedParams := query["sort[]"]
+	for _, directive := range unnamedParams {
+		// Auto-generate numeric index with zero-padding for proper alphabetical sorting
+		name := fmt.Sprintf("%09d", unnamedIndex)
+		sortMap[name] = directive
+		unnamedIndex++
 	}
 
-	sorts := make([]*data.Sort, 0, len(sortParams))
+	// Check for named parameters: sort[name]
+	for key, values := range query {
+		// Match pattern: sort[something]
+		if strings.HasPrefix(key, "sort[") && strings.HasSuffix(key, "]") && key != "sort[]" {
+			// Extract the name between brackets
+			name := key[5 : len(key)-1]
+			if len(values) > 0 {
+				sortMap[name] = values[0] // Use first value if multiple
+			}
+		}
+	}
+
+	// If no sort parameters, use defaults
+	if len(sortMap) == 0 {
+		return defaultSortsToSorts(defaultSorts), nil
+	}
+
+	// Sort names alphabetically to ensure consistent ordering
+	names := make([]string, 0, len(sortMap))
+	for name := range sortMap {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	// Process sorts in alphabetical order by name
+	items := make([]*SortItem, 0, len(names))
 	var errors []string
 
-	for i, directive := range sortParams {
-		sort, err := DirectiveToDataSort(directive)
+	for _, name := range names {
+		directive := sortMap[name]
+		sortObj, err := DirectiveToDataSort(directive)
 		if err != nil {
-			// Add context: which sort index failed
-			errors = append(errors, fmt.Sprintf("sort[%d] (%q): %s", i, directive, err.Error()))
+			// Add context: which sort name/index failed
+			errors = append(errors, fmt.Sprintf("sort[%s] (%q): %s", name, directive, err.Error()))
 			continue // Skip invalid sorts
 		}
-		sorts = append(sorts, sort)
+		items = append(items, &SortItem{
+			Name: name,
+			Sort: sortObj,
+		})
 	}
 
 	// If we have errors, combine them
@@ -77,11 +132,27 @@ func SortsFromRequestWithDefaults(r *http.Request, defaultSorts []*data.Sort) (*
 	}
 
 	// If all sorts were invalid, return defaults
-	if len(sorts) == 0 && finalError != nil {
-		return &Sorts{sorts: defaultSorts}, finalError
+	if len(items) == 0 && finalError != nil {
+		return defaultSortsToSorts(defaultSorts), finalError
 	}
 
-	return &Sorts{sorts: sorts}, finalError
+	return &Sorts{items: items}, finalError
+}
+
+// defaultSortsToSorts converts a slice of data.Sort to Sorts with auto-generated names
+func defaultSortsToSorts(defaultSorts []*data.Sort) *Sorts {
+	if defaultSorts == nil {
+		return &Sorts{items: nil}
+	}
+
+	items := make([]*SortItem, len(defaultSorts))
+	for i, s := range defaultSorts {
+		items[i] = &SortItem{
+			Name: fmt.Sprintf("%09d", i),
+			Sort: s,
+		}
+	}
+	return &Sorts{items: items}
 }
 
 // SortsFromGinContext is a convenience function for Gin framework

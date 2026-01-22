@@ -18,7 +18,7 @@ func TestSortsFromRequest_NoSortParameters(t *testing.T) {
 	assert.NotNil(t, sorts)
 	assert.True(t, sorts.IsEmpty())
 	assert.Equal(t, 0, sorts.Count())
-	assert.Nil(t, sorts.GetSorts())
+	assert.Empty(t, sorts.GetSorts())
 }
 
 func TestSortsFromRequest_SingleSortWithDirection(t *testing.T) {
@@ -152,7 +152,7 @@ func TestSortsFromRequest_InvalidDirection(t *testing.T) {
 	assert.True(t, sorts.IsEmpty(), "should return empty on all invalid")
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid sort parameters")
-	assert.Contains(t, err.Error(), "sort[0]")
+	assert.Contains(t, err.Error(), "sort[000000000]")
 	assert.Contains(t, err.Error(), "name-invalid")
 	assert.Contains(t, err.Error(), "invalid sort direction")
 }
@@ -166,7 +166,7 @@ func TestSortsFromRequest_EmptyDirective(t *testing.T) {
 	assert.True(t, sorts.IsEmpty())
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid sort parameters")
-	assert.Contains(t, err.Error(), "sort[0]")
+	assert.Contains(t, err.Error(), "sort[000000000]")
 	assert.Contains(t, err.Error(), "directive cannot be empty")
 }
 
@@ -179,7 +179,7 @@ func TestSortsFromRequest_PartialInvalid(t *testing.T) {
 	assert.Equal(t, 2, sorts.Count(), "should include valid sorts")
 	assert.Error(t, err, "should return error for invalid sort")
 	assert.Contains(t, err.Error(), "invalid sort parameters")
-	assert.Contains(t, err.Error(), "sort[1]")
+	assert.Contains(t, err.Error(), "sort[000000001]")
 	assert.Contains(t, err.Error(), "invalid-bad")
 
 	// Valid sorts should be included
@@ -198,9 +198,83 @@ func TestSortsFromRequest_MultipleInvalid(t *testing.T) {
 	assert.True(t, sorts.IsEmpty(), "all invalid should return empty")
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid sort parameters")
-	assert.Contains(t, err.Error(), "sort[0]")
-	assert.Contains(t, err.Error(), "sort[1]")
-	assert.Contains(t, err.Error(), "sort[2]")
+	assert.Contains(t, err.Error(), "sort[000000000]")
+	assert.Contains(t, err.Error(), "sort[000000001]")
+	assert.Contains(t, err.Error(), "sort[000000002]")
+}
+
+func TestSortsFromRequest_NamedParameters(t *testing.T) {
+	// Named parameters should be ordered alphabetically by name
+	req := httptest.NewRequest("GET", "/test?sort[def]=name-desc&sort[abc]=price-asc&sort[xyz]=created_at", nil)
+
+	sorts, err := SortsFromRequest(req)
+
+	assert.NoError(t, err)
+	assert.NotNil(t, sorts)
+	assert.Equal(t, 3, sorts.Count())
+
+	// Should be ordered alphabetically: abc, def, xyz
+	items := sorts.GetItems()
+	assert.Equal(t, "abc", items[0].Name)
+	assert.Equal(t, "price", items[0].Sort.Field)
+	assert.Equal(t, "ASC", items[0].Sort.Direction)
+
+	assert.Equal(t, "def", items[1].Name)
+	assert.Equal(t, "name", items[1].Sort.Field)
+	assert.Equal(t, "DESC", items[1].Sort.Direction)
+
+	assert.Equal(t, "xyz", items[2].Name)
+	assert.Equal(t, "created_at", items[2].Sort.Field)
+	assert.Equal(t, "ASC", items[2].Sort.Direction)
+}
+
+func TestSortsFromRequest_MixedNamedAndUnnamed(t *testing.T) {
+	// Mix of named and unnamed parameters
+	// Unnamed should get numeric indices (000000000, 000000001)
+	// Named should keep their names
+	// All should be sorted alphabetically
+	req := httptest.NewRequest("GET", "/test?sort[]=name-desc&sort[xyz]=price-asc&sort[]=created_at", nil)
+
+	sorts, err := SortsFromRequest(req)
+
+	assert.NoError(t, err)
+	assert.NotNil(t, sorts)
+	assert.Equal(t, 3, sorts.Count())
+
+	// Should be ordered: 000000000, 000000001, xyz
+	items := sorts.GetItems()
+	assert.Equal(t, "000000000", items[0].Name)
+	assert.Equal(t, "name", items[0].Sort.Field)
+	assert.Equal(t, "DESC", items[0].Sort.Direction)
+
+	assert.Equal(t, "000000001", items[1].Name)
+	assert.Equal(t, "created_at", items[1].Sort.Field)
+	assert.Equal(t, "ASC", items[1].Sort.Direction)
+
+	assert.Equal(t, "xyz", items[2].Name)
+	assert.Equal(t, "price", items[2].Sort.Field)
+	assert.Equal(t, "ASC", items[2].Sort.Direction)
+}
+
+func TestSortsFromRequest_NamedParameterInvalid(t *testing.T) {
+	req := httptest.NewRequest("GET", "/test?sort[abc]=name-desc&sort[def]=invalid-bad&sort[xyz]=price-asc", nil)
+
+	sorts, err := SortsFromRequest(req)
+
+	assert.NotNil(t, sorts)
+	assert.Equal(t, 2, sorts.Count(), "should include valid sorts")
+	assert.Error(t, err, "should return error for invalid sort")
+	assert.Contains(t, err.Error(), "invalid sort parameters")
+	assert.Contains(t, err.Error(), "sort[def]")
+	assert.Contains(t, err.Error(), "invalid-bad")
+
+	// Valid sorts should be included (abc and xyz)
+	items := sorts.GetItems()
+	assert.Equal(t, "abc", items[0].Name)
+	assert.Equal(t, "name", items[0].Sort.Field)
+
+	assert.Equal(t, "xyz", items[1].Name)
+	assert.Equal(t, "price", items[1].Sort.Field)
 }
 
 func TestSortsFromRequestWithDefaults_NoParams(t *testing.T) {
