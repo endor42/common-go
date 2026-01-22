@@ -22,8 +22,20 @@ type Filters struct {
 	items []*FilterItem
 }
 
-// GetFilters returns a map of filter names to Filter objects
-func (f *Filters) GetFilters() map[string]*data.Filter {
+// GetFilters returns the slice of Filter objects (without names)
+// This matches the pattern of GetSorts() and GetDisplays() and is the format
+// expected by most repository layers that need []*data.Filter
+func (f *Filters) GetFilters() []*data.Filter {
+	filters := make([]*data.Filter, len(f.items))
+	for i, item := range f.items {
+		filters[i] = item.Filter
+	}
+	return filters
+}
+
+// GetFiltersMap returns a map of filter names to Filter objects
+// Use this when you need to access filters by name
+func (f *Filters) GetFiltersMap() map[string]*data.Filter {
 	filters := make(map[string]*data.Filter, len(f.items))
 	for _, item := range f.items {
 		filters[item.Name] = item.Filter
