@@ -369,7 +369,7 @@ func TestFiltersFromRequest_AllInvalidUsesDefaults(t *testing.T) {
 		"default": defaultFilter,
 	}
 
-	filters, err := FiltersFromRequestWithDefaults(req, defaultFilters)
+	filters, err := FiltersFromRequestWithDefaults(req, defaultFilters, nil)
 
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid directive format")
@@ -394,7 +394,7 @@ func TestFiltersFromRequestWithDefaults_NoParams(t *testing.T) {
 		"default": defaultFilter,
 	}
 
-	filters, err := FiltersFromRequestWithDefaults(req, defaultFilters)
+	filters, err := FiltersFromRequestWithDefaults(req, defaultFilters, nil)
 
 	assert.NoError(t, err)
 	assert.NotNil(t, filters)
@@ -418,7 +418,7 @@ func TestFiltersFromRequestWithDefaults_WithParams(t *testing.T) {
 		"default": defaultFilter,
 	}
 
-	filters, err := FiltersFromRequestWithDefaults(req, defaultFilters)
+	filters, err := FiltersFromRequestWithDefaults(req, defaultFilters, nil)
 
 	assert.NoError(t, err)
 	assert.NotNil(t, filters)
@@ -458,7 +458,7 @@ func TestFiltersFromGinContextWithDefaults(t *testing.T) {
 		"default": defaultFilter,
 	}
 
-	filters, err := FiltersFromGinContextWithDefaults(c, defaultFilters)
+	filters, err := FiltersFromGinContextWithDefaults(c, defaultFilters, nil)
 
 	assert.NoError(t, err)
 	assert.NotNil(t, filters)

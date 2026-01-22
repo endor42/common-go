@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/endor42/common-go/data"
+	"github.com/endor42/common-go/data/validation"
 	"github.com/gin-gonic/gin"
 )
 
@@ -50,16 +51,17 @@ func (d *Displays) Count() int {
 // Also supports named parameters: display[name]
 // Returns Displays with valid values (empty on error) and any validation errors
 func DisplaysFromRequest(r *http.Request) (*Displays, error) {
-	return DisplaysFromRequestWithDefaults(r, nil)
+	return DisplaysFromRequestWithDefaults(r, nil, nil)
 }
 
-// DisplaysFromRequestWithDefaults extracts displays with default fallback
+// DisplaysFromRequestWithDefaults extracts displays with default fallback and optional validation
 // If no display parameters provided, uses defaultDisplays
 // defaultDisplays can be nil for no default displays
+// validator can be nil to skip field validation
 // Supports both named and unnamed parameters:
 //   - Named: ?display[1]=name&display[2]=email (ordered alphabetically by name)
 //   - Unnamed: ?display[]=name&display[]=email (auto-indexed as "000000000", "000000001", etc.)
-func DisplaysFromRequestWithDefaults(r *http.Request, defaultDisplays []*data.Display) (*Displays, error) {
+func DisplaysFromRequestWithDefaults(r *http.Request, defaultDisplays []*data.Display, validator validation.FieldValidator) (*Displays, error) {
 	query := r.URL.Query()
 
 	// Collect all display parameters (both named and unnamed)
@@ -103,7 +105,7 @@ func DisplaysFromRequestWithDefaults(r *http.Request, defaultDisplays []*data.Di
 	items := make([]*DisplayItem, 0, len(names))
 	var errors []string
 
-	for _, name := range names {
+	for i, name := range names {
 		directive := displayMap[name]
 		displayObj, err := DirectiveToDataDisplay(directive)
 		if err != nil {
@@ -111,6 +113,15 @@ func DisplaysFromRequestWithDefaults(r *http.Request, defaultDisplays []*data.Di
 			errors = append(errors, fmt.Sprintf("display[%s] (%q): %s", name, directive, err.Error()))
 			continue // Skip invalid displays
 		}
+
+		// Validate field if validator is provided
+		if validator != nil {
+			if err := validator.ValidateDisplayField(displayObj.Field, i); err != nil {
+				errors = append(errors, err.Error())
+				continue // Skip invalid field
+			}
+		}
+
 		items = append(items, &DisplayItem{
 			Name:    name,
 			Display: displayObj,
@@ -152,9 +163,9 @@ func DisplaysFromGinContext(c *gin.Context) (*Displays, error) {
 	return DisplaysFromRequest(c.Request)
 }
 
-// DisplaysFromGinContextWithDefaults is a convenience function for Gin framework with defaults
-func DisplaysFromGinContextWithDefaults(c *gin.Context, defaultDisplays []*data.Display) (*Displays, error) {
-	return DisplaysFromRequestWithDefaults(c.Request, defaultDisplays)
+// DisplaysFromGinContextWithDefaults is a convenience function for Gin framework with defaults and optional validation
+func DisplaysFromGinContextWithDefaults(c *gin.Context, defaultDisplays []*data.Display, validator validation.FieldValidator) (*Displays, error) {
+	return DisplaysFromRequestWithDefaults(c.Request, defaultDisplays, validator)
 }
 
 // DirectiveToDataDisplay converts a display directive string to a data.Display

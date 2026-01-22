@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/endor42/common-go/data"
+	"github.com/endor42/common-go/data/validation"
 	"github.com/gin-gonic/gin"
 )
 
@@ -63,17 +64,18 @@ func (f *Filters) Count() int {
 //
 // Returns Filters with valid values (empty on error) and any validation errors
 func FiltersFromRequest(r *http.Request) (*Filters, error) {
-	return FiltersFromRequestWithDefaults(r, nil)
+	return FiltersFromRequestWithDefaults(r, nil, nil)
 }
 
-// FiltersFromRequestWithDefaults extracts filters with default fallback
+// FiltersFromRequestWithDefaults extracts filters with default fallback and optional validation
 // If no filter parameters provided, uses defaultFilters
 // defaultFilters can be nil for no default filters
+// validator can be nil to skip field validation
 // Supports unnamed filters, named filters, and mixed:
 //   - Unnamed filters: ?filters[]=directive (auto-indexed as "000000000", "000000001", etc.)
 //   - Named filters with unnamed criteria: ?filters[cars][]=directive
 //   - Named filters with named criteria: ?filters[cars][0]=directive
-func FiltersFromRequestWithDefaults(r *http.Request, defaultFilters map[string]*data.Filter) (*Filters, error) {
+func FiltersFromRequestWithDefaults(r *http.Request, defaultFilters map[string]*data.Filter, validator validation.FieldValidator) (*Filters, error) {
 	query := r.URL.Query()
 
 	// Structure: filterName -> criterionIndex -> directive
@@ -170,13 +172,21 @@ func FiltersFromRequestWithDefaults(r *http.Request, defaultFilters map[string]*
 
 		// Parse criteria for this filter
 		criteria := make([]data.Criterion, 0, len(indices))
-		for _, index := range indices {
+		for criterionIndex, index := range indices {
 			directive := criteriaMap[index]
 
 			criterion, err := DirectiveToDataCriterion(directive)
 			if err != nil {
 				errors = append(errors, fmt.Sprintf("filters[%s][%s] (%q): %s", filterName, index, directive, err.Error()))
 				continue
+			}
+
+			// Validate field if validator is provided
+			if validator != nil {
+				if err := validator.ValidateFilterField(criterion.GetKey(), filterName, criterionIndex); err != nil {
+					errors = append(errors, err.Error())
+					continue // Skip invalid field
+				}
 			}
 
 			criteria = append(criteria, criterion)
@@ -240,9 +250,9 @@ func FiltersFromGinContext(c *gin.Context) (*Filters, error) {
 	return FiltersFromRequest(c.Request)
 }
 
-// FiltersFromGinContextWithDefaults is a convenience function for Gin framework with defaults
-func FiltersFromGinContextWithDefaults(c *gin.Context, defaultFilters map[string]*data.Filter) (*Filters, error) {
-	return FiltersFromRequestWithDefaults(c.Request, defaultFilters)
+// FiltersFromGinContextWithDefaults is a convenience function for Gin framework with defaults and optional validation
+func FiltersFromGinContextWithDefaults(c *gin.Context, defaultFilters map[string]*data.Filter, validator validation.FieldValidator) (*Filters, error) {
+	return FiltersFromRequestWithDefaults(c.Request, defaultFilters, validator)
 }
 
 // DirectiveToDataCriterion converts a criterion directive string to a data.Criterion
