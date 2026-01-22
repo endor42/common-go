@@ -20,6 +20,7 @@ This package provides helpers for binding and validating common HTTP query param
 | `offset` | Pagination | Number of results to skip |
 | `sorts` | Sorting | Fields to sort by with direction (ASC/DESC) |
 | `displays` | Field Selection | Fields to display with optional aliases |
+| `filters` | Filtering | Filter conditions with operators and logic |
 
 ---
 
@@ -331,6 +332,191 @@ displays, err := request.DisplaysFromGinContext(c)
 
 ---
 
+## Filters
+
+Extracts and validates `filters[]` query parameters for filtering data with complex conditions.
+
+### Functions
+
+```go
+// Extract filter parameters
+func FiltersFromRequest(r *http.Request) (*Filters, error)
+
+// Extract with default filters
+func FiltersFromRequestWithDefaults(r *http.Request, defaultFilters map[string]*data.Filter) (*Filters, error)
+
+// Gin convenience wrappers
+func FiltersFromGinContext(c *gin.Context) (*Filters, error)
+func FiltersFromGinContextWithDefaults(c *gin.Context, defaultFilters map[string]*data.Filter) (*Filters, error)
+
+// Convert directive string to Criterion
+func DirectiveToDataCriterion(directive string) (data.Criterion, error)
+```
+
+### Types
+
+```go
+type FilterItem struct {
+    Name   string       // Name or index of the filter (for ordering)
+    Filter *data.Filter // The actual filter with criteria
+}
+
+type Filters struct {
+    items []*FilterItem
+}
+```
+
+### Methods
+
+```go
+func (f *Filters) GetFilters() map[string]*data.Filter  // Get map of Filter objects by name
+func (f *Filters) GetItems() []*FilterItem              // Get slice of FilterItem with names
+func (f *Filters) GetFilter(name string) *data.Filter   // Get specific filter by name
+func (f *Filters) IsEmpty() bool                        // Check if empty
+func (f *Filters) Count() int                           // Get count
+```
+
+### Directive Format
+
+Filters use a 5-part directive format separated by hyphens (`-`) or colons (`:`):
+
+```
+{logic}-{key}-{operator}-{type}-{value}
+{logic}:{key}:{operator}:{type}:{value}
+```
+
+**Examples:**
+- `and-make-eq-value-BMW` (hyphen separator)
+- `and:make:eq:value:BMW` (colon separator)
+- `and:url:eq:value:https://example.com` (colon separator with colons in value)
+
+**Parts:**
+1. **logic**: `AND` or `OR` - How to combine with other criteria
+2. **key**: Field name to filter on (e.g., `make`, `year`, `city`)
+3. **operator**: Comparison operator (see below)
+4. **type**: `value` (literal) or `field` (field-to-field comparison)
+5. **value**: The value to compare against (can contain separators)
+
+**Available Operators:**
+- `bool` - Boolean comparison (true/false)
+- `eq` - Equals (case sensitive)
+- `eqi` - Equals (case insensitive)
+- `ne` - Not equals (case sensitive)
+- `nei` - Not equals (case insensitive)
+- `lt` - Less than
+- `gt` - Greater than
+- `ge` - Greater than or equal
+- `le` - Less than or equal
+- `inc` - Includes/contains (case sensitive)
+- `inci` - Includes/contains (case insensitive)
+- `ninc` - Not includes (case sensitive)
+- `ninci` - Not includes (case insensitive)
+- `re` - Regular expression
+- `begins` - Begins with (case sensitive)
+- `beginsi` - Begins with (case insensitive)
+- `nbegins` - Not begins with (case sensitive)
+- `nbeginsi` - Not begins with (case insensitive)
+- `in` - In list (comma-delimited, case sensitive)
+- `ini` - In list (comma-delimited, case insensitive)
+- `nin` - Not in list (comma-delimited, case sensitive)
+- `nini` - Not in list (comma-delimited, case insensitive)
+
+### Examples
+
+```go
+// Basic usage
+filters, err := request.FiltersFromRequest(r)
+if err != nil {
+    log.Warn("Invalid filter parameters", zap.Error(err))
+}
+
+// Build WHERE clause
+conditions := []string{}
+for _, item := range filters.GetItems() {
+    for _, criterion := range item.Filter.Criteria {
+        conditions = append(conditions,
+            fmt.Sprintf("%s %s %s",
+                criterion.GetKey(),
+                operatorToSQL(criterion.GetOperator()),
+                criterion.GetValue()))
+    }
+}
+if len(conditions) > 0 {
+    fmt.Printf("WHERE %s\n", strings.Join(conditions, " AND "))
+}
+
+// With defaults
+defaultFilters := map[string]*data.Filter{
+    "active": {
+        Logic: "AND",
+        Criteria: []data.Criterion{
+            data.NewStringCriterion("status", "eq", "active"),
+        },
+    },
+}
+filters, err := request.FiltersFromRequestWithDefaults(r, defaultFilters)
+
+// Gin integration
+filters, err := request.FiltersFromGinContext(c)
+```
+
+### Query Examples
+
+#### Unnamed Filters (Each directive is a separate filter)
+
+| Query | Result | Notes |
+|-------|--------|-------|
+| `?filters[]=and-make-eq-value-BMW` | 1 filter with 1 criterion | Single unnamed filter |
+| `?filters[]=and-make-eq-value-BMW&filters[]=or-year-ge-value-2020` | 2 filters, each with 1 criterion | Multiple unnamed filters |
+
+#### Named Filters with Unnamed Criteria
+
+| Query | Result | Notes |
+|-------|--------|-------|
+| `?filters[cars][]=and-make-eq-value-BMW` | Filter "cars" with 1 criterion | Named filter, unnamed criterion |
+| `?filters[cars][]=and-make-eq-value-BMW&filters[cars][]=and-year-ge-value-2020` | Filter "cars" with 2 criteria | Multiple criteria in same filter |
+
+#### Named Filters with Named Criteria
+
+| Query | Result | Notes |
+|-------|--------|-------|
+| `?filters[cars][0]=and-make-eq-value-BMW` | Filter "cars" with 1 criterion at index 0 | Named filter and criterion |
+| `?filters[cars][1]=and-year-ge-value-2020&filters[cars][0]=and-make-eq-value-BMW` | Filter "cars" with 2 criteria (ordered 0, 1) | Ordered by index |
+
+#### Multiple Named Filters
+
+| Query | Result | Notes |
+|-------|--------|-------|
+| `?filters[cars][]=and-make-eq-value-BMW&filters[dealers][]=or-city-eq-value-Boston` | 2 filters: "cars" and "dealers" | Different filter groups |
+
+#### Mixed Scenarios
+
+| Query | Result | Notes |
+|-------|--------|-------|
+| `?filters[]=and-status-eq-value-active&filters[cars][]=and-make-eq-value-BMW` | 2 filters: unnamed and "cars" | Mix of unnamed and named |
+| `?filters[cars][]=and-make-eq-value-BMW&filters[cars][0]=and-year-ge-value-2020` | Filter "cars" with 2 criteria | Mix of unnamed and named criteria |
+
+#### Separator Support
+
+| Query | Result | Notes |
+|-------|--------|-------|
+| `?filters[]=and-make-eq-value-BMW` | 1 filter with hyphen separator | Hyphen separator (default) |
+| `?filters[]=and:make:eq:value:BMW` | 1 filter with colon separator | Colon separator |
+| `?filters[]=and:url:eq:value:https://example.com` | 1 filter, value contains colons | Colon separator, value has colons |
+| `?filters[cars][]=and-make-eq-value-BMW&filters[cars][]=and:year:ge:value:2020` | Filter "cars" with 2 criteria | Mixed separators in same filter |
+
+#### Error Handling
+
+| Query | Result | Notes |
+|-------|--------|-------|
+| `?filters[]=` | Empty + error | Empty directive |
+| `?filters[]=invalid` | Empty + error | Invalid format (missing parts) |
+| `?filters[]=bad-make-eq-value-BMW` | Empty + error | Invalid logic ("bad") |
+| `?filters[]=and-make-invalid-value-BMW` | Empty + error | Invalid operator |
+| `?filters[cars][]=and-make-eq-value-BMW&filters[cars][]=invalid` | Filter "cars" with 1 criterion + error | Partial invalid (keeps valid) |
+
+---
+
 ## Complete Examples
 
 ### Example 1: Basic Pagination Handler
@@ -359,7 +545,7 @@ func ListUsers(c *gin.Context) {
 }
 ```
 
-### Example 2: Advanced Query with Sorting and Field Selection
+### Example 2: Advanced Query with Filtering, Sorting, and Field Selection
 
 ```go
 func ListPermissions(c *gin.Context) {
@@ -385,8 +571,14 @@ func ListPermissions(c *gin.Context) {
         log.Warn("Invalid display parameters", zap.Error(err))
     }
 
+    // Extract filters
+    filters, err := request.FiltersFromGinContext(c)
+    if err != nil {
+        log.Warn("Invalid filter parameters", zap.Error(err))
+    }
+
     // Build query
-    query := buildQuery(displays, sorts, limit, offset)
+    query := buildQuery(displays, sorts, filters, limit, offset)
 
     // Execute query
     results, err := db.Query(query)
@@ -398,7 +590,7 @@ func ListPermissions(c *gin.Context) {
     c.JSON(200, results)
 }
 
-func buildQuery(displays *request.Displays, sorts *request.Sorts, limit *request.Limit, offset *request.Offset) string {
+func buildQuery(displays *request.Displays, sorts *request.Sorts, filters *request.Filters, limit *request.Limit, offset *request.Offset) string {
     // Build SELECT clause
     fields := []string{}
     for _, d := range displays.GetDisplays() {
@@ -409,6 +601,19 @@ func buildQuery(displays *request.Displays, sorts *request.Sorts, limit *request
         }
     }
 
+    // Build WHERE clause
+    whereConditions := []string{}
+    for _, item := range filters.GetItems() {
+        for _, criterion := range item.Filter.Criteria {
+            whereConditions = append(whereConditions,
+                buildCondition(criterion))
+        }
+    }
+    whereClause := ""
+    if len(whereConditions) > 0 {
+        whereClause = "WHERE " + strings.Join(whereConditions, " AND ")
+    }
+
     // Build ORDER BY clause
     orderBy := []string{}
     for _, s := range sorts.GetSorts() {
@@ -416,14 +621,42 @@ func buildQuery(displays *request.Displays, sorts *request.Sorts, limit *request
     }
 
     query := fmt.Sprintf(
-        "SELECT %s FROM permissions ORDER BY %s LIMIT %d OFFSET %d",
+        "SELECT %s FROM permissions %s ORDER BY %s LIMIT %d OFFSET %d",
         strings.Join(fields, ", "),
+        whereClause,
         strings.Join(orderBy, ", "),
         limit.Value(),
         offset.Value(),
     )
 
     return query
+}
+
+func buildCondition(criterion data.Criterion) string {
+    // Map criterion operator to SQL operator
+    sqlOp := map[string]string{
+        "eq":  "=",
+        "ne":  "!=",
+        "lt":  "<",
+        "gt":  ">",
+        "ge":  ">=",
+        "le":  "<=",
+        "inc": "LIKE",
+    }
+
+    op := sqlOp[criterion.GetOperator()]
+    if op == "" {
+        op = "="
+    }
+
+    value := criterion.GetValue()
+    if criterion.GetOperator() == "inc" || criterion.GetOperator() == "inci" {
+        value = fmt.Sprintf("'%%%s%%'", value)
+    } else {
+        value = fmt.Sprintf("'%s'", value)
+    }
+
+    return fmt.Sprintf("%s %s %s", criterion.GetKey(), op, value)
 }
 ```
 
@@ -452,8 +685,13 @@ func HandleRequest(w http.ResponseWriter, r *http.Request) {
         log.Warn("Invalid displays", zap.Error(err))
     }
 
+    filters, err := request.FiltersFromRequest(r)
+    if err != nil {
+        log.Warn("Invalid filters", zap.Error(err))
+    }
+
     // Use the parameters...
-    results := fetchData(limit.Value(), offset.Value(), sorts.GetSorts(), displays.GetDisplays())
+    results := fetchData(limit.Value(), offset.Value(), sorts.GetSorts(), displays.GetDisplays(), filters.GetFilters())
 
     json.NewEncoder(w).Encode(results)
 }
@@ -626,6 +864,83 @@ if offset.Value() > MaxOffset {
 // Consider using cursor-based pagination for large datasets instead
 ```
 
+### 7. Validate Filter Fields and Operators (Security)
+
+```go
+// ✅ Good: Whitelist allowed filter fields and operators
+allowedFilterFields := map[string]bool{
+    "name": true,
+    "email": true,
+    "status": true,
+    "created_at": true,
+    // "password_hash": false  <- Never allow!
+}
+
+allowedOperators := map[string]bool{
+    "eq": true,
+    "ne": true,
+    "lt": true,
+    "gt": true,
+    "ge": true,
+    "le": true,
+    // "re": false  <- Regex can be dangerous!
+}
+
+filters, _ := request.FiltersFromGinContext(c)
+for _, item := range filters.GetItems() {
+    for _, criterion := range item.Filter.Criteria {
+        if !allowedFilterFields[criterion.GetKey()] {
+            log.Warn("Attempted to filter on forbidden field",
+                zap.String("field", criterion.GetKey()))
+            c.JSON(403, gin.H{"error": "Forbidden filter field"})
+            return
+        }
+        if !allowedOperators[criterion.GetOperator()] {
+            log.Warn("Attempted to use forbidden operator",
+                zap.String("operator", criterion.GetOperator()))
+            c.JSON(403, gin.H{"error": "Forbidden operator"})
+            return
+        }
+    }
+}
+```
+
+### 8. SQL Injection Prevention with Filters
+
+```go
+// ✅ Good: Use parameterized queries, never concatenate filter values directly
+func buildWhereClause(filters *request.Filters) (string, []interface{}) {
+    conditions := []string{}
+    args := []interface{}{}
+    paramIndex := 1
+
+    for _, item := range filters.GetItems() {
+        for _, criterion := range item.Filter.Criteria {
+            // Use placeholders, not direct concatenation
+            conditions = append(conditions,
+                fmt.Sprintf("%s %s $%d",
+                    criterion.GetKey(),
+                    operatorToSQL(criterion.GetOperator()),
+                    paramIndex))
+            args = append(args, criterion.GetValue())
+            paramIndex++
+        }
+    }
+
+    whereClause := ""
+    if len(conditions) > 0 {
+        whereClause = "WHERE " + strings.Join(conditions, " AND ")
+    }
+
+    return whereClause, args
+}
+
+// Usage
+whereClause, args := buildWhereClause(filters)
+query := fmt.Sprintf("SELECT * FROM users %s", whereClause)
+rows, err := db.Query(query, args...)
+```
+
 ---
 
 ## Testing
@@ -636,8 +951,9 @@ All parameter binding functions are thoroughly tested. See test files for exampl
 - `offset_test.go` - 7 tests covering all offset scenarios
 - `sorts_test.go` - 21 tests covering sorts with named/unnamed parameters
 - `displays_test.go` - 20 tests covering displays with named/unnamed parameters
+- `filters_test.go` - 28 tests covering filters with named/unnamed parameters, separator support (hyphen/colon), and comprehensive validation
 
-**Total: 58 tests, all passing** ✅
+**Total: 86 tests, all passing** ✅
 
 ---
 
