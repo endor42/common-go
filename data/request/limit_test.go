@@ -145,7 +145,7 @@ func TestFromRequestWithDefaults_NoMaxLimit(t *testing.T) {
 	assert.Equal(t, NoMaxLimit, limit.GetMax())
 }
 
-func TestBindQuery_GinIntegration(t *testing.T) {
+func TestFromGinContext_GinIntegration(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	tests := []struct {
@@ -166,7 +166,7 @@ func TestBindQuery_GinIntegration(t *testing.T) {
 			c, _ := gin.CreateTestContext(w)
 			c.Request = httptest.NewRequest("GET", tt.url, nil)
 
-			limit, err := BindQuery(c)
+			limit, err := FromGinContext(c)
 
 			assert.NotNil(t, limit)
 			assert.Equal(t, tt.expectedLimit, limit.GetLimit())
@@ -180,14 +180,14 @@ func TestBindQuery_GinIntegration(t *testing.T) {
 	}
 }
 
-func TestBindQueryWithDefaults_GinIntegration(t *testing.T) {
+func TestFromGinContextWithDefaults_GinIntegration(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
 	c.Request = httptest.NewRequest("GET", "/test?limit=200", nil)
 
-	limit, err := BindQueryWithDefaults(c, 50, 500)
+	limit, err := FromGinContextWithDefaults(c, 50, 500)
 
 	assert.NoError(t, err)
 	assert.NotNil(t, limit)

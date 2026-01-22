@@ -82,14 +82,13 @@ func FromRequestWithDefaults(r *http.Request, defaultLimit, maxLimit int) (*Limi
 	return limit, nil
 }
 
-// BindQuery is a convenience function for Gin framework
+// FromGinContext is a convenience function for Gin framework
 // Extracts limit from Gin context with default settings
-func BindQuery(c *gin.Context) (*Limit, error) {
+func FromGinContext(c *gin.Context) (*Limit, error) {
 	return FromRequest(c.Request)
 }
 
-// BindQueryWithDefaults extracts limit from Gin context with custom defaults
-func BindQueryWithDefaults(c *gin.Context, defaultLimit, maxLimit int) (*Limit, error) {
+// FromGinContextWithDefaults extracts limit from Gin context with custom defaults
+func FromGinContextWithDefaults(c *gin.Context, defaultLimit, maxLimit int) (*Limit, error) {
 	return FromRequestWithDefaults(c.Request, defaultLimit, maxLimit)
 }
-
