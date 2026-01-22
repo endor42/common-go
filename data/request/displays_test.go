@@ -276,7 +276,7 @@ func TestDisplaysFromRequestWithDefaults_NoParams(t *testing.T) {
 		data.NewDisplay("name"),
 	}
 
-	displays, err := DisplaysFromRequestWithDefaults(req, defaultDisplays)
+	displays, err := DisplaysFromRequestWithDefaults(req, defaultDisplays, nil)
 
 	assert.NoError(t, err)
 	assert.NotNil(t, displays)
@@ -293,7 +293,7 @@ func TestDisplaysFromRequestWithDefaults_WithParams(t *testing.T) {
 		data.NewDisplay("name"),
 	}
 
-	displays, err := DisplaysFromRequestWithDefaults(req, defaultDisplays)
+	displays, err := DisplaysFromRequestWithDefaults(req, defaultDisplays, nil)
 
 	assert.NoError(t, err)
 	assert.NotNil(t, displays)
@@ -309,7 +309,7 @@ func TestDisplaysFromRequestWithDefaults_AllInvalidUsesDefaults(t *testing.T) {
 		data.NewDisplay("name"),
 	}
 
-	displays, err := DisplaysFromRequestWithDefaults(req, defaultDisplays)
+	displays, err := DisplaysFromRequestWithDefaults(req, defaultDisplays, nil)
 
 	assert.Error(t, err, "should return error for invalid displays")
 	assert.NotNil(t, displays)
@@ -390,7 +390,7 @@ func TestDisplaysFromGinContextWithDefaults_GinIntegration(t *testing.T) {
 		data.NewDisplay("name"),
 	}
 
-	displays, err := DisplaysFromGinContextWithDefaults(c, defaultDisplays)
+	displays, err := DisplaysFromGinContextWithDefaults(c, defaultDisplays, nil)
 
 	assert.NoError(t, err)
 	assert.NotNil(t, displays)

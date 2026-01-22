@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/endor42/common-go/data"
+	"github.com/endor42/common-go/data/validation"
 	"github.com/gin-gonic/gin"
 )
 
@@ -58,16 +59,17 @@ func (s *Sorts) Count() int {
 //   - ?sort[]=name:desc&sort[]=price-asc → [{name, DESC}, {price, ASC}]
 //   - ?sort[]=name → [{name, ASC}]
 func SortsFromRequest(r *http.Request) (*Sorts, error) {
-	return SortsFromRequestWithDefaults(r, nil)
+	return SortsFromRequestWithDefaults(r, nil, nil)
 }
 
-// SortsFromRequestWithDefaults extracts sorts with default fallback
+// SortsFromRequestWithDefaults extracts sorts with default fallback and optional validation
 // If no sort parameters provided, uses defaultSorts
 // defaultSorts can be nil for no default sorting
+// validator can be nil to skip field validation
 // Supports both named and unnamed parameters:
 //   - Named: ?sort[def]=name-asc&sort[abc]=created_at (ordered alphabetically by name)
 //   - Unnamed: ?sort[]=name-asc&sort[]=created_at (auto-indexed as "0", "1", etc.)
-func SortsFromRequestWithDefaults(r *http.Request, defaultSorts []*data.Sort) (*Sorts, error) {
+func SortsFromRequestWithDefaults(r *http.Request, defaultSorts []*data.Sort, validator validation.FieldValidator) (*Sorts, error) {
 	query := r.URL.Query()
 
 	// Collect all sort parameters (both named and unnamed)
@@ -111,7 +113,7 @@ func SortsFromRequestWithDefaults(r *http.Request, defaultSorts []*data.Sort) (*
 	items := make([]*SortItem, 0, len(names))
 	var errors []string
 
-	for _, name := range names {
+	for i, name := range names {
 		directive := sortMap[name]
 		sortObj, err := DirectiveToDataSort(directive)
 		if err != nil {
@@ -119,6 +121,15 @@ func SortsFromRequestWithDefaults(r *http.Request, defaultSorts []*data.Sort) (*
 			errors = append(errors, fmt.Sprintf("sort[%s] (%q): %s", name, directive, err.Error()))
 			continue // Skip invalid sorts
 		}
+
+		// Validate field if validator is provided
+		if validator != nil {
+			if err := validator.ValidateSortField(sortObj.Field, i); err != nil {
+				errors = append(errors, err.Error())
+				continue // Skip invalid field
+			}
+		}
+
 		items = append(items, &SortItem{
 			Name: name,
 			Sort: sortObj,
@@ -160,9 +171,9 @@ func SortsFromGinContext(c *gin.Context) (*Sorts, error) {
 	return SortsFromRequest(c.Request)
 }
 
-// SortsFromGinContextWithDefaults extracts sorts from Gin context with defaults
-func SortsFromGinContextWithDefaults(c *gin.Context, defaultSorts []*data.Sort) (*Sorts, error) {
-	return SortsFromRequestWithDefaults(c.Request, defaultSorts)
+// SortsFromGinContextWithDefaults extracts sorts from Gin context with defaults and optional validation
+func SortsFromGinContextWithDefaults(c *gin.Context, defaultSorts []*data.Sort, validator validation.FieldValidator) (*Sorts, error) {
+	return SortsFromRequestWithDefaults(c.Request, defaultSorts, validator)
 }
 
 // DirectiveToDataSort converts a sort directive string to a data.Sort

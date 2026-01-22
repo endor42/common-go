@@ -283,7 +283,7 @@ func TestSortsFromRequestWithDefaults_NoParams(t *testing.T) {
 	defaultSort, _ := data.NewSortDesc("createdAt")
 	defaultSorts := []*data.Sort{defaultSort}
 
-	sorts, err := SortsFromRequestWithDefaults(req, defaultSorts)
+	sorts, err := SortsFromRequestWithDefaults(req, defaultSorts, nil)
 
 	assert.NoError(t, err)
 	assert.NotNil(t, sorts)
@@ -298,7 +298,7 @@ func TestSortsFromRequestWithDefaults_WithParams(t *testing.T) {
 	defaultSort, _ := data.NewSortDesc("createdAt")
 	defaultSorts := []*data.Sort{defaultSort}
 
-	sorts, err := SortsFromRequestWithDefaults(req, defaultSorts)
+	sorts, err := SortsFromRequestWithDefaults(req, defaultSorts, nil)
 
 	assert.NoError(t, err)
 	assert.NotNil(t, sorts)
@@ -314,7 +314,7 @@ func TestSortsFromRequestWithDefaults_AllInvalidUsesDefaults(t *testing.T) {
 	defaultSort, _ := data.NewSortDesc("createdAt")
 	defaultSorts := []*data.Sort{defaultSort}
 
-	sorts, err := SortsFromRequestWithDefaults(req, defaultSorts)
+	sorts, err := SortsFromRequestWithDefaults(req, defaultSorts, nil)
 
 	assert.Error(t, err)
 	assert.NotNil(t, sorts)
@@ -388,7 +388,7 @@ func TestSortsFromGinContextWithDefaults_GinIntegration(t *testing.T) {
 	defaultSort, _ := data.NewSortDesc("createdAt")
 	defaultSorts := []*data.Sort{defaultSort}
 
-	sorts, err := SortsFromGinContextWithDefaults(c, defaultSorts)
+	sorts, err := SortsFromGinContextWithDefaults(c, defaultSorts, nil)
 
 	assert.NoError(t, err)
 	assert.NotNil(t, sorts)
