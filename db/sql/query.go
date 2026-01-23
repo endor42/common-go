@@ -36,6 +36,7 @@ type QueryBuilder struct {
 
 type Query interface {
 	GetSql() string
+	GetParamsAsInterface() map[string]interface{}
 }
 
 // GetJoins implements the Joiner interface
@@ -63,6 +64,13 @@ func NewSqlQuery(table string) *QueryBuilder {
 func (q *QueryBuilder) GetSql() string {
 	q.build()
 	return q.Statement
+}
+
+// GetParamsAsInterface returns the query parameters as map[string]interface{}.
+// This is useful for sqlx.BindNamed() which requires map[string]interface{}.
+// The method uses ConvertParamsToInterface() helper to perform the conversion.
+func (q *QueryBuilder) GetParamsAsInterface() map[string]interface{} {
+	return ConvertParamsToInterface(q.Parameters)
 }
 
 func (q *QueryBuilder) build() {
