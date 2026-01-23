@@ -84,6 +84,26 @@ func Quote(name string, flavor string) string {
 	return name
 }
 
+// ConvertParamsToInterface converts a map[string]string to map[string]interface{}.
+// This is useful for sqlx.BindNamed() which requires map[string]interface{} instead of map[string]string.
+//
+// Example:
+//
+//	params := q.Parameters // map[string]string from QueryBuilder
+//	paramsInterface := sql.ConvertParamsToInterface(params)
+//	query, args, err := db.BindNamed(sqlQuery, paramsInterface)
+func ConvertParamsToInterface(params map[string]string) map[string]interface{} {
+	if params == nil {
+		return nil
+	}
+
+	result := make(map[string]interface{}, len(params))
+	for k, v := range params {
+		result[k] = v
+	}
+	return result
+}
+
 // Supported aggregate functions (whitelist for security)
 var supportedAggregateFunctions = []string{
 	"COUNT",

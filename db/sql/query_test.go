@@ -1418,3 +1418,88 @@ func TestBuildWithJoins(t *testing.T) {
 		})
 	}
 }
+
+// TestGetParamsAsInterface tests the GetParamsAsInterface method
+func TestGetParamsAsInterface(t *testing.T) {
+	t.Run("returns parameters as map[string]interface{}", func(t *testing.T) {
+		q := NewSqlQuery("users")
+
+		// Create criterion using helper
+		criterion, _ := data.NewStringCriterion("status", "eq", "active")
+
+		// Create filter with correct structure
+		filter := data.NewFilter()
+		filter.Criteria = []data.Criterion{criterion}
+
+		q.Filters = []*data.Filter{filter}
+		q.Limit = 100
+		q.Offset = 10
+
+		// Build the query to populate parameters
+		_ = q.GetSql()
+
+		// Get parameters as interface
+		params := q.GetParamsAsInterface()
+
+		// Verify it's not nil
+		if params == nil {
+			t.Fatal("GetParamsAsInterface() returned nil")
+		}
+
+		// Verify it contains the expected parameters
+		if len(params) == 0 {
+			t.Error("GetParamsAsInterface() returned empty map, expected parameters")
+		}
+
+		// Verify the type is map[string]interface{}
+		var _ map[string]interface{} = params
+	})
+
+	t.Run("returns nil for nil Parameters", func(t *testing.T) {
+		q := NewSqlQuery("users")
+		q.Parameters = nil
+
+		params := q.GetParamsAsInterface()
+
+		if params != nil {
+			t.Errorf("GetParamsAsInterface() returned %v for nil Parameters, want nil", params)
+		}
+	})
+
+	t.Run("returns empty map for empty Parameters", func(t *testing.T) {
+		q := NewSqlQuery("users")
+		q.Parameters = map[string]string{}
+
+		params := q.GetParamsAsInterface()
+
+		if params == nil {
+			t.Fatal("GetParamsAsInterface() returned nil for empty Parameters")
+		}
+
+		if len(params) != 0 {
+			t.Errorf("GetParamsAsInterface() returned map with %d entries, want 0", len(params))
+		}
+	})
+
+	t.Run("preserves parameter values", func(t *testing.T) {
+		q := NewSqlQuery("users")
+		q.Parameters = map[string]string{
+			"filter_0_value": "active",
+			"filter_1_value": "2024-01-01",
+			"limit":          "100",
+		}
+
+		params := q.GetParamsAsInterface()
+
+		// Verify all values are preserved
+		if params["filter_0_value"] != "active" {
+			t.Errorf("GetParamsAsInterface()[filter_0_value] = %v, want 'active'", params["filter_0_value"])
+		}
+		if params["filter_1_value"] != "2024-01-01" {
+			t.Errorf("GetParamsAsInterface()[filter_1_value] = %v, want '2024-01-01'", params["filter_1_value"])
+		}
+		if params["limit"] != "100" {
+			t.Errorf("GetParamsAsInterface()[limit] = %v, want '100'", params["limit"])
+		}
+	})
+}
