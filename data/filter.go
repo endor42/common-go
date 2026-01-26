@@ -1,5 +1,10 @@
 package data
 
+import (
+	"fmt"
+	"strings"
+)
+
 const (
 	FilterLogicIntersection = "AND" // All conditions must be true
 	FilterLogicUnion        = "OR"  // At least one condition must be true
@@ -91,7 +96,7 @@ const (
 type Filter struct {
 	Logic    string      // "AND" or "OR" - how to combine Criteria and Filters
 	Criteria []Criterion // Individual filter conditions
-	Filters  []Filter    // Nested filter groups for complex expressions
+	Filters  []*Filter   // Nested filter groups for complex expressions
 }
 
 // NewFilter creates a new Filter with default AND logic and initialized slices.
@@ -108,6 +113,31 @@ func NewFilter() *Filter {
 	return &Filter{
 		Logic:    FilterLogicIntersection,
 		Criteria: make([]Criterion, 0),
-		Filters:  make([]Filter, 0),
+		Filters:  make([]*Filter, 0),
 	}
+}
+
+// ToString returns the string representation of the filter
+// Format: {logic}-{criteria1,criteria2,...}-{filters1,filters2,...}
+func (f Filter) ToString() string {
+	return f.Logic + "-" + strings.Join(CriteriaToStrings(f.Criteria), ",") + "-" + strings.Join(FiltersToStrings(f.Filters), ",")
+}
+
+// FiltersToStrings returns the string representations of the filters
+// Format: {logic}-{criteria1,criteria2,...}-{filters1,filters2,...}
+func FiltersToStrings(filters []*Filter) []string {
+	result := make([]string, len(filters))
+	for i, filter := range filters {
+		result[i] = filter.ToString()
+	}
+	return result
+}
+
+func FiltersToMap(filters []*Filter) map[string]string {
+	result := make(map[string]string)
+	for i, filter := range filters {
+		key := fmt.Sprintf("filter_%d", i)
+		result[key] = filter.ToString()
+	}
+	return result
 }
