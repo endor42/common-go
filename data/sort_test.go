@@ -251,3 +251,59 @@ func TestSortValidation(t *testing.T) {
 		})
 	}
 }
+
+// TestSortsToStrings tests the SortsToStrings helper function
+func TestSortsToStrings(t *testing.T) {
+	tests := []struct {
+		name     string
+		sorts    []*Sort
+		expected []string
+	}{
+		{
+			name:     "Empty slice",
+			sorts:    []*Sort{},
+			expected: []string{},
+		},
+		{
+			name: "Single sort",
+			sorts: []*Sort{
+				{Field: "name", Direction: SortDirectionAsc},
+			},
+			expected: []string{"name-ASC"},
+		},
+		{
+			name: "Multiple sorts",
+			sorts: []*Sort{
+				{Field: "name", Direction: SortDirectionAsc},
+				{Field: "createdAt", Direction: SortDirectionDesc},
+				{Field: "price", Direction: SortDirectionAsc},
+			},
+			expected: []string{"name-ASC", "createdAt-DESC", "price-ASC"},
+		},
+		{
+			name: "Sorts with hyphens in field names",
+			sorts: []*Sort{
+				{Field: "created-at", Direction: SortDirectionDesc},
+				{Field: "user-name", Direction: SortDirectionAsc},
+			},
+			expected: []string{"created-at-DESC", "user-name-ASC"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := SortsToStrings(tt.sorts)
+
+			if len(result) != len(tt.expected) {
+				t.Errorf("SortsToStrings() returned %d items, expected %d", len(result), len(tt.expected))
+				return
+			}
+
+			for i, expected := range tt.expected {
+				if result[i] != expected {
+					t.Errorf("SortsToStrings()[%d] = '%s', expected '%s'", i, result[i], expected)
+				}
+			}
+		})
+	}
+}
