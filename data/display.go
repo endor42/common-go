@@ -22,3 +22,21 @@ func NewDisplay(args ...string) *Display {
 	}
 	return d
 }
+
+// ToString returns the string representation of the Display
+// Format: {field}-{alias}
+// Example: "name-display_name" or "createdAt-created"
+func (d Display) ToString() string {
+	if d.Alias == "" {
+		return d.Field
+	}
+	return d.Field + "-" + d.Alias
+}
+
+func DisplaysToStrings(displays []*Display) []string {
+	result := make([]string, len(displays))
+	for i, display := range displays {
+		result[i] = display.ToString()
+	}
+	return result
+}

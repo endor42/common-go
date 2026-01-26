@@ -170,3 +170,11 @@ func GetAvailableSortDirections() []string {
 		SortDirectionDesc,
 	}
 }
+
+func SortsToStrings(sorts []*Sort) []string {
+	result := make([]string, len(sorts))
+	for i, sort := range sorts {
+		result[i] = sort.ToString()
+	}
+	return result
+}

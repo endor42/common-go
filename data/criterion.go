@@ -318,3 +318,11 @@ func IsValidCriterionLogic(logic string) bool {
 func IsValidCriterionType(criterionType string) bool {
 	return validCriterionTypes[criterionType]
 }
+
+func CriteriaToStrings(criteria []Criterion) []string {
+	result := make([]string, len(criteria))
+	for i, criterion := range criteria {
+		result[i] = criterion.ToString()
+	}
+	return result
+}

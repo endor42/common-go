@@ -324,3 +324,92 @@ func TestStringCriterionRoundTrip(t *testing.T) {
 		})
 	}
 }
+
+// TestCriteriaToStrings tests the CriteriaToStrings helper function
+func TestCriteriaToStrings(t *testing.T) {
+	tests := []struct {
+		name     string
+		criteria []Criterion
+		expected []string
+	}{
+		{
+			name:     "Empty slice",
+			criteria: []Criterion{},
+			expected: []string{},
+		},
+		{
+			name: "Single criterion",
+			criteria: []Criterion{
+				StringCriterion{
+					Logic:    CriterionLogicIntersection,
+					Key:      "name",
+					Operator: CriterionOpEq,
+					Type:     CriterionTypeValue,
+					Value:    "John",
+				},
+			},
+			expected: []string{"AND-name-eq-value-John"},
+		},
+		{
+			name: "Multiple criteria",
+			criteria: []Criterion{
+				StringCriterion{
+					Logic:    CriterionLogicIntersection,
+					Key:      "name",
+					Operator: CriterionOpEq,
+					Type:     CriterionTypeValue,
+					Value:    "John",
+				},
+				StringCriterion{
+					Logic:    CriterionLogicUnion,
+					Key:      "age",
+					Operator: CriterionOpGt,
+					Type:     CriterionTypeValue,
+					Value:    "18",
+				},
+				StringCriterion{
+					Logic:    CriterionLogicIntersection,
+					Key:      "status",
+					Operator: CriterionOpEq,
+					Type:     CriterionTypeField,
+					Value:    "active",
+				},
+			},
+			expected: []string{
+				"AND-name-eq-value-John",
+				"OR-age-gt-value-18",
+				"AND-status-eq-field-active",
+			},
+		},
+		{
+			name: "Criteria with hyphens in values",
+			criteria: []Criterion{
+				StringCriterion{
+					Logic:    CriterionLogicIntersection,
+					Key:      "user-name",
+					Operator: CriterionOpEq,
+					Type:     CriterionTypeValue,
+					Value:    "john-doe",
+				},
+			},
+			expected: []string{"AND-user-name-eq-value-john-doe"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := CriteriaToStrings(tt.criteria)
+
+			if len(result) != len(tt.expected) {
+				t.Errorf("CriteriaToStrings() returned %d items, expected %d", len(result), len(tt.expected))
+				return
+			}
+
+			for i, expected := range tt.expected {
+				if result[i] != expected {
+					t.Errorf("CriteriaToStrings()[%d] = '%s', expected '%s'", i, result[i], expected)
+				}
+			}
+		})
+	}
+}
