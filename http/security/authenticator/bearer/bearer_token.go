@@ -98,7 +98,7 @@ func (b *BearerTokenAuthenticator) GetUser(credentials string, userProvider user
 
 	// Load user by the token (credentials)
 	// The token is treated as a random string identifier
-	u, err := userProvider.LoadUserByUsername(credentials)
+	u, err := userProvider.LoadUserByIdentifier(credentials)
 	if err != nil {
 		b.Logger.Sugar().Errorw("Failed to load user from Bearer token",
 			zap.String("token_prefix", credentials[:min(10, len(credentials))]),
