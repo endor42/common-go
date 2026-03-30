@@ -3,9 +3,10 @@ package user
 // UserProviderInterface defines the interface for user providers
 // User providers are responsible for loading user data from a data source
 type UserProviderInterface interface {
-	// LoadUserByUsername loads a user from the data source by their username/identifier
+	// LoadUserByIdentifier loads a user from the data source by their identifier
+	// The identifier can be a username, token, email, or any other unique identifier
 	// Returns the user if found, or an error if the user doesn't exist or loading fails
-	LoadUserByUsername(identifier string) (UserInterface, error)
+	LoadUserByIdentifier(identifier string) (UserInterface, error)
 }
 
 // UserInterface defines the interface for user objects

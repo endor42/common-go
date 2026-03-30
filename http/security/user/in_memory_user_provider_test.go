@@ -49,13 +49,13 @@ func TestCreateUser(t *testing.T) {
 	}
 }
 
-// TestLoadUserByUsername tests loading a user by username
-func TestLoadUserByUsername(t *testing.T) {
+// TestLoadUserByIdentifier tests loading a user by identifier (username)
+func TestLoadUserByIdentifier(t *testing.T) {
 	provider := NewInMemoryUserProvider()
 	provider.CreateUser("alice", "token-456", []string{"ROLE_ADMIN"}, true, "admin-namespace")
 
 	// Load by username
-	user, err := provider.LoadUserByUsername("alice")
+	user, err := provider.LoadUserByIdentifier("alice")
 	if err != nil {
 		t.Fatalf("Expected to load user, got error: %v", err)
 	}
@@ -71,7 +71,7 @@ func TestLoadUserByToken(t *testing.T) {
 	provider.CreateUser("bob", "secret-token-789", []string{"ROLE_USER"}, true, "user-namespace")
 
 	// Load by token (credentials)
-	user, err := provider.LoadUserByUsername("secret-token-789")
+	user, err := provider.LoadUserByIdentifier("secret-token-789")
 	if err != nil {
 		t.Fatalf("Expected to load user by token, got error: %v", err)
 	}
@@ -81,11 +81,11 @@ func TestLoadUserByToken(t *testing.T) {
 	}
 }
 
-// TestLoadUserByUsernameNotFound tests loading a non-existent user
-func TestLoadUserByUsernameNotFound(t *testing.T) {
+// TestLoadUserByIdentifierNotFound tests loading a non-existent user
+func TestLoadUserByIdentifierNotFound(t *testing.T) {
 	provider := NewInMemoryUserProvider()
 
-	user, err := provider.LoadUserByUsername("nonexistent")
+	user, err := provider.LoadUserByIdentifier("nonexistent")
 	if err == nil {
 		t.Error("Expected error when loading non-existent user")
 	}
@@ -107,7 +107,7 @@ func TestAddUser(t *testing.T) {
 	}
 
 	// Load by username
-	loadedUser, err := provider.LoadUserByUsername("charlie")
+	loadedUser, err := provider.LoadUserByIdentifier("charlie")
 	if err != nil {
 		t.Fatalf("Expected to load user, got error: %v", err)
 	}
@@ -117,7 +117,7 @@ func TestAddUser(t *testing.T) {
 	}
 
 	// Load by token
-	loadedByToken, err := provider.LoadUserByUsername("token-abc")
+	loadedByToken, err := provider.LoadUserByIdentifier("token-abc")
 	if err != nil {
 		t.Fatalf("Expected to load user by token, got error: %v", err)
 	}
@@ -144,13 +144,13 @@ func TestRemoveUser(t *testing.T) {
 	}
 
 	// Verify user cannot be loaded by username
-	_, err := provider.LoadUserByUsername("david")
+	_, err := provider.LoadUserByIdentifier("david")
 	if err == nil {
 		t.Error("Expected error when loading removed user by username")
 	}
 
 	// Verify user cannot be loaded by token
-	_, err = provider.LoadUserByUsername("token-def")
+	_, err = provider.LoadUserByIdentifier("token-def")
 	if err == nil {
 		t.Error("Expected error when loading removed user by token")
 	}
@@ -246,7 +246,7 @@ func TestClear(t *testing.T) {
 	}
 
 	// Verify users cannot be loaded
-	_, err := provider.LoadUserByUsername("user1")
+	_, err := provider.LoadUserByIdentifier("user1")
 	if err == nil {
 		t.Error("Expected error when loading user after clear")
 	}
@@ -263,7 +263,7 @@ func TestCreateUserWithEmptyCredentials(t *testing.T) {
 	}
 
 	// Should be able to load by username
-	loadedUser, err := provider.LoadUserByUsername("grace")
+	loadedUser, err := provider.LoadUserByIdentifier("grace")
 	if err != nil {
 		t.Fatalf("Expected to load user by username, got error: %v", err)
 	}
@@ -273,7 +273,7 @@ func TestCreateUserWithEmptyCredentials(t *testing.T) {
 	}
 
 	// Should NOT be able to load by empty credentials
-	_, err = provider.LoadUserByUsername("")
+	_, err = provider.LoadUserByIdentifier("")
 	if err == nil {
 		t.Error("Expected error when loading by empty credentials")
 	}
@@ -287,7 +287,7 @@ func TestAddUserWithEmptyCredentials(t *testing.T) {
 	provider.AddUser(user)
 
 	// Should be able to load by username
-	loadedUser, err := provider.LoadUserByUsername("henry")
+	loadedUser, err := provider.LoadUserByIdentifier("henry")
 	if err != nil {
 		t.Fatalf("Expected to load user by username, got error: %v", err)
 	}
@@ -328,7 +328,7 @@ func TestConcurrentAccess(t *testing.T) {
 		go func(id int) {
 			defer wg.Done()
 			username := "user" + string(rune('0'+id))
-			_, err := provider.LoadUserByUsername(username)
+			_, err := provider.LoadUserByIdentifier(username)
 			if err != nil {
 				t.Errorf("Expected to load user %s, got error: %v", username, err)
 			}

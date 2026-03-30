@@ -19,9 +19,9 @@ func NewInMemoryUserProvider() *InMemoryUserProvider {
 	}
 }
 
-// LoadUserByUsername loads a user from memory by their username or token
+// LoadUserByIdentifier loads a user from memory by their identifier (username, token, email, etc.)
 // This method is required by the UserProviderInterface
-func (p *InMemoryUserProvider) LoadUserByUsername(identifier string) (UserInterface, error) {
+func (p *InMemoryUserProvider) LoadUserByIdentifier(identifier string) (UserInterface, error) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 
@@ -48,7 +48,7 @@ func (p *InMemoryUserProvider) CreateUser(username, credentials string, roles []
 	p.users[username] = user
 
 	// Also store by credentials (token) for token-based lookup
-	// This allows LoadUserByUsername to work with both username and token
+	// This allows LoadUserByIdentifier to work with both username and token
 	if credentials != "" {
 		p.users[credentials] = user
 	}

@@ -284,7 +284,7 @@ func (m *MockBearerAuthenticator) GetCredentials(c *gin.Context) string {
 }
 
 func (m *MockBearerAuthenticator) GetUser(credentials string, userProvider user.UserProviderInterface) (user.UserInterface, error) {
-	return userProvider.LoadUserByUsername(credentials)
+	return userProvider.LoadUserByIdentifier(credentials)
 }
 
 func (m *MockBearerAuthenticator) CheckCredentials(credentials string, u user.UserInterface) bool {
