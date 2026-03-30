@@ -9,29 +9,15 @@ import (
 )
 
 // BearerTokenAuthenticator implements the Authenticator interface for Bearer token authentication
-// with support for multi-tenancy via namespace extraction from request headers
+// with support for multi-tenancy via namespace stored with the user
 type BearerTokenAuthenticator struct {
-	Logger           *zap.Logger
-	NamespaceHeader  string // Header name to extract namespace from (e.g., "X-Tenant-ID", "X-Namespace")
-	DefaultNamespace string // Default namespace if header is not present
+	Logger *zap.Logger
 }
 
-// NewBearerTokenAuthenticator creates a new Bearer token authenticator with default settings
-// By default, it looks for namespace in "X-Tenant-ID" header and uses empty string as default
+// NewBearerTokenAuthenticator creates a new Bearer token authenticator
 func NewBearerTokenAuthenticator(logger *zap.Logger) *BearerTokenAuthenticator {
 	return &BearerTokenAuthenticator{
-		Logger:           logger,
-		NamespaceHeader:  "X-Tenant-ID",
-		DefaultNamespace: "",
-	}
-}
-
-// NewBearerTokenAuthenticatorWithNamespace creates a new Bearer token authenticator with custom namespace settings
-func NewBearerTokenAuthenticatorWithNamespace(logger *zap.Logger, namespaceHeader string, defaultNamespace string) *BearerTokenAuthenticator {
-	return &BearerTokenAuthenticator{
-		Logger:           logger,
-		NamespaceHeader:  namespaceHeader,
-		DefaultNamespace: defaultNamespace,
+		Logger: logger,
 	}
 }
 
@@ -151,17 +137,20 @@ func (b *BearerTokenAuthenticator) CheckCredentials(credentials string, u user.U
 }
 
 // OnAuthenticationSuccess is called when authentication succeeds
-// This method extracts the namespace from the request header and creates a new token with namespace
+// This method retrieves the namespace from the authenticated user and creates a token with namespace
 func (b *BearerTokenAuthenticator) OnAuthenticationSuccess(c *gin.Context, token user.TokenInterface) {
-	// Extract namespace from request header
-	namespace := b.extractNamespace(c)
+	// Get namespace from the authenticated user object
+	// Use type assertion to check if user implements GetNamespace()
+	var namespace string
+	if userWithNamespace, ok := token.GetUser().(interface{ GetNamespace() string }); ok {
+		namespace = userWithNamespace.GetNamespace()
+	}
 
 	b.Logger.Sugar().Infow("Bearer token authentication successful",
 		zap.String("user", token.GetUser().GetUserIdentifier()),
 		zap.String("namespace", namespace))
 
-	// Create a new token with namespace
-	// We need to import the authenticator package to use NewAuthenticationTokenWithNamespace
+	// Create a new token with namespace from the authenticated user
 	tokenWithNamespace := &AuthenticationToken{
 		User:        token.GetUser(),
 		Credentials: token.GetCredentials(),
@@ -176,29 +165,6 @@ func (b *BearerTokenAuthenticator) OnAuthenticationSuccess(c *gin.Context, token
 
 	// Continue to the next middleware
 	c.Next()
-}
-
-// extractNamespace extracts the namespace from the request header
-// Returns the namespace from the configured header, or the default namespace if not present
-func (b *BearerTokenAuthenticator) extractNamespace(c *gin.Context) string {
-	// Try to get namespace from header
-	namespace := c.GetHeader(b.NamespaceHeader)
-
-	// Trim whitespace
-	namespace = strings.TrimSpace(namespace)
-
-	// If empty, use default namespace
-	if namespace == "" {
-		namespace = b.DefaultNamespace
-		b.Logger.Sugar().Debugw("Using default namespace",
-			zap.String("namespace", namespace))
-	} else {
-		b.Logger.Sugar().Debugw("Extracted namespace from header",
-			zap.String("header", b.NamespaceHeader),
-			zap.String("namespace", namespace))
-	}
-
-	return namespace
 }
 
 // OnAuthenticationFailure is called when authentication fails

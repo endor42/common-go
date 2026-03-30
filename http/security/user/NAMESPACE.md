@@ -148,6 +148,47 @@ If you have existing code using `TokenInterface`, you need to:
 
 3. **Optionally use namespace** in your application logic where multi-tenancy is needed
 
+## How Authenticators Set Namespace
+
+Different authenticators handle namespace in different ways:
+
+### JWT Authenticator
+Extracts namespace from the JWT token payload (claims). The namespace is cryptographically signed as part of the JWT, making it tamper-proof.
+
+```go
+// JWT payload includes namespace claim
+{
+    "sub": "user123",
+    "namespace": "org-123",
+    "exp": 1234567890
+}
+
+// JWT authenticator extracts and validates namespace from the signed token
+```
+
+### Bearer Token Authenticator
+Retrieves namespace from the authenticated user object stored in the database/provider. The namespace is NOT extracted from client headers - it comes from server-side trusted data.
+
+```go
+// User object stored in database with namespace
+type User struct {
+    ID        string
+    Username  string
+    Token     string
+    Namespace string  // Stored with the user
+}
+
+// Bearer authenticator loads user and gets namespace from user.GetNamespace()
+```
+
+### Security Note: Namespace is Server-Side
+
+🔒 **Critical Security Principle**: The namespace is always retrieved from **server-side trusted sources**, never from client-provided data (like HTTP headers). This prevents tenant impersonation attacks.
+
+- ✅ **JWT**: Namespace is in the signed token payload
+- ✅ **Bearer**: Namespace is in the database user record
+- ❌ **Client Headers**: Never trusted without validation
+
 ## Example: Complete Multi-Tenant Application
 
 ```go
@@ -155,46 +196,61 @@ package main
 
 import (
     "github.com/endor42/common-go/http/security/authenticator"
+    "github.com/endor42/common-go/http/security/authenticator/bearer"
+    "github.com/endor42/common-go/http/security/firewall"
     "github.com/endor42/common-go/http/security/user"
     "github.com/gin-gonic/gin"
+    "go.uber.org/zap"
 )
 
 func main() {
+    logger, _ := zap.NewProduction()
     router := gin.Default()
-    
-    // Authentication middleware that sets namespace
-    router.Use(func(c *gin.Context) {
-        // ... authentication logic ...
-        
-        // Extract namespace from JWT claims, header, or database
-        namespace := extractNamespaceFromRequest(c)
-        
-        // Create token with namespace
-        token := authenticator.NewAuthenticationTokenWithNamespace(
-            authenticatedUser,
-            credentials,
-            namespace,
-        )
-        
-        c.Set("token", token)
-        c.Next()
-    })
-    
+
+    // Setup user provider with namespace support
+    userProvider := user.NewInMemoryUserProvider(logger)
+
+    // Create user with namespace (stored server-side)
+    testUser := user.NewInMemoryUser("user123", "password", []string{"ROLE_USER"}, "org-123")
+    userProvider.CreateUser(testUser, "org-123")
+
+    // Setup authentication
+    authManager := authenticator.NewAuthenticationManager(userProvider, logger)
+    bearerAuth := bearer.NewBearerTokenAuthenticator(logger)
+    authManager.AddAuthenticator(bearerAuth)
+
+    // Setup firewall with authentication
+    fw := firewall.NewFirewall(
+        `^/api/`,
+        firewall.NewConfig().
+            SetAuthenticationManager(authManager).
+            SetStateless(true),
+        logger,
+    )
+    router.Use(fw.Handle())
+
     // Protected endpoint with namespace filtering
-    router.GET("/documents", func(c *gin.Context) {
-        token := c.MustGet("token").(user.TokenInterface)
-        namespace := token.GetNamespace()
-        
+    router.GET("/api/documents", func(c *gin.Context) {
+        // Get authenticated token from context
+        token := c.MustGet("auth_token").(user.TokenInterface)
+        namespace := token.GetNamespace()  // Retrieved from user object
+
         // Only return documents for this namespace
         documents := getDocumentsByNamespace(namespace)
-        
+
         c.JSON(200, gin.H{
             "documents": documents,
             "namespace": namespace,
         })
     })
-    
+
     router.Run(":8080")
+}
+
+func getDocumentsByNamespace(namespace string) []string {
+    // Query database filtered by namespace
+    // SELECT * FROM documents WHERE namespace = ?
+    return []string{"doc1", "doc2"}
 }
 ```
 

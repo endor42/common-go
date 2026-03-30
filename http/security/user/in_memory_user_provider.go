@@ -9,7 +9,7 @@ import (
 // This is useful for testing and simple use cases where users are stored in memory
 type InMemoryUserProvider struct {
 	users map[string]*InMemoryUser // Map of username/token -> user
-	mu    sync.RWMutex              // Mutex for thread-safe access
+	mu    sync.RWMutex             // Mutex for thread-safe access
 }
 
 // NewInMemoryUserProvider creates a new in-memory user provider
@@ -35,12 +35,14 @@ func (p *InMemoryUserProvider) LoadUserByUsername(identifier string) (UserInterf
 
 // CreateUser creates a new user and adds it to the provider
 // The user is indexed by both username and encoded credentials (token)
-func (p *InMemoryUserProvider) CreateUser(username, credentials string, roles []string, isEnabled bool) *InMemoryUser {
+// The namespace parameter specifies which tenant/namespace this user belongs to
+func (p *InMemoryUserProvider) CreateUser(username, credentials string, roles []string, isEnabled bool, namespace string) *InMemoryUser {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
 	user := NewInMemoryUser(username, credentials, roles)
 	user.SetEnabled(isEnabled)
+	user.SetNamespace(namespace)
 
 	// Store by username
 	p.users[username] = user
@@ -124,4 +126,3 @@ func (p *InMemoryUserProvider) Clear() {
 
 	p.users = make(map[string]*InMemoryUser)
 }
-

@@ -22,7 +22,7 @@ func TestNewInMemoryUserProvider(t *testing.T) {
 func TestCreateUser(t *testing.T) {
 	provider := NewInMemoryUserProvider()
 
-	user := provider.CreateUser("john", "token-123", []string{"ROLE_USER"}, true)
+	user := provider.CreateUser("john", "token-123", []string{"ROLE_USER"}, true, "test-namespace")
 
 	if user == nil {
 		t.Fatal("Expected user to be created, got nil")
@@ -34,6 +34,10 @@ func TestCreateUser(t *testing.T) {
 
 	if user.GetEncodedCredentials() != "token-123" {
 		t.Errorf("Expected credentials 'token-123', got %s", user.GetEncodedCredentials())
+	}
+
+	if user.GetNamespace() != "test-namespace" {
+		t.Errorf("Expected namespace 'test-namespace', got %s", user.GetNamespace())
 	}
 
 	if !user.IsEnabled() {
@@ -48,7 +52,7 @@ func TestCreateUser(t *testing.T) {
 // TestLoadUserByUsername tests loading a user by username
 func TestLoadUserByUsername(t *testing.T) {
 	provider := NewInMemoryUserProvider()
-	provider.CreateUser("alice", "token-456", []string{"ROLE_ADMIN"}, true)
+	provider.CreateUser("alice", "token-456", []string{"ROLE_ADMIN"}, true, "admin-namespace")
 
 	// Load by username
 	user, err := provider.LoadUserByUsername("alice")
@@ -64,7 +68,7 @@ func TestLoadUserByUsername(t *testing.T) {
 // TestLoadUserByToken tests loading a user by token (credentials)
 func TestLoadUserByToken(t *testing.T) {
 	provider := NewInMemoryUserProvider()
-	provider.CreateUser("bob", "secret-token-789", []string{"ROLE_USER"}, true)
+	provider.CreateUser("bob", "secret-token-789", []string{"ROLE_USER"}, true, "user-namespace")
 
 	// Load by token (credentials)
 	user, err := provider.LoadUserByUsername("secret-token-789")
@@ -126,7 +130,7 @@ func TestAddUser(t *testing.T) {
 // TestRemoveUser tests removing a user from the provider
 func TestRemoveUser(t *testing.T) {
 	provider := NewInMemoryUserProvider()
-	provider.CreateUser("david", "token-def", []string{"ROLE_USER"}, true)
+	provider.CreateUser("david", "token-def", []string{"ROLE_USER"}, true, "test-namespace")
 
 	if provider.Count() != 1 {
 		t.Errorf("Expected 1 user before removal, got %d", provider.Count())
@@ -155,7 +159,7 @@ func TestRemoveUser(t *testing.T) {
 // TestGetUser tests retrieving a user by username
 func TestGetUser(t *testing.T) {
 	provider := NewInMemoryUserProvider()
-	provider.CreateUser("eve", "token-ghi", []string{"ROLE_USER"}, true)
+	provider.CreateUser("eve", "token-ghi", []string{"ROLE_USER"}, true, "test-namespace")
 
 	// Get existing user
 	user, exists := provider.GetUser("eve")
@@ -177,7 +181,7 @@ func TestGetUser(t *testing.T) {
 // TestUserExists tests checking if a user exists
 func TestUserExists(t *testing.T) {
 	provider := NewInMemoryUserProvider()
-	provider.CreateUser("frank", "token-jkl", []string{"ROLE_USER"}, true)
+	provider.CreateUser("frank", "token-jkl", []string{"ROLE_USER"}, true, "test-namespace")
 
 	// Check existing user
 	if !provider.UserExists("frank") {
@@ -199,17 +203,17 @@ func TestCount(t *testing.T) {
 	}
 
 	// Add users
-	provider.CreateUser("user1", "token1", []string{}, true)
+	provider.CreateUser("user1", "token1", []string{}, true, "ns1")
 	if provider.Count() != 1 {
 		t.Errorf("Expected 1 user, got %d", provider.Count())
 	}
 
-	provider.CreateUser("user2", "token2", []string{}, true)
+	provider.CreateUser("user2", "token2", []string{}, true, "ns2")
 	if provider.Count() != 2 {
 		t.Errorf("Expected 2 users, got %d", provider.Count())
 	}
 
-	provider.CreateUser("user3", "token3", []string{}, true)
+	provider.CreateUser("user3", "token3", []string{}, true, "ns3")
 	if provider.Count() != 3 {
 		t.Errorf("Expected 3 users, got %d", provider.Count())
 	}
@@ -226,9 +230,9 @@ func TestClear(t *testing.T) {
 	provider := NewInMemoryUserProvider()
 
 	// Add multiple users
-	provider.CreateUser("user1", "token1", []string{}, true)
-	provider.CreateUser("user2", "token2", []string{}, true)
-	provider.CreateUser("user3", "token3", []string{}, true)
+	provider.CreateUser("user1", "token1", []string{}, true, "ns1")
+	provider.CreateUser("user2", "token2", []string{}, true, "ns2")
+	provider.CreateUser("user3", "token3", []string{}, true, "ns3")
 
 	if provider.Count() != 3 {
 		t.Errorf("Expected 3 users before clear, got %d", provider.Count())
@@ -252,7 +256,7 @@ func TestClear(t *testing.T) {
 func TestCreateUserWithEmptyCredentials(t *testing.T) {
 	provider := NewInMemoryUserProvider()
 
-	user := provider.CreateUser("grace", "", []string{"ROLE_USER"}, true)
+	user := provider.CreateUser("grace", "", []string{"ROLE_USER"}, true, "test-namespace")
 
 	if user == nil {
 		t.Fatal("Expected user to be created, got nil")
@@ -307,7 +311,7 @@ func TestConcurrentAccess(t *testing.T) {
 			defer wg.Done()
 			username := "user" + string(rune('0'+id))
 			token := "token" + string(rune('0'+id))
-			provider.CreateUser(username, token, []string{"ROLE_USER"}, true)
+			provider.CreateUser(username, token, []string{"ROLE_USER"}, true, "test-namespace")
 		}(i)
 	}
 
