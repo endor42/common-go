@@ -16,7 +16,7 @@ func TestAuthenticationManagerMultipleRequestsSameUser(t *testing.T) {
 	// Setup
 	logger, _ := zap.NewDevelopment()
 	userProvider := user.NewInMemoryUserProvider()
-	userProvider.CreateUser("alice", "token-123", []string{"ROLE_USER"}, true)
+	userProvider.CreateUser("alice", "token-123", []string{"ROLE_USER"}, true, "test-namespace")
 
 	authManager := NewAuthenticationManager(userProvider, logger)
 	authManager.AddAuthenticator(NewMockBearerAuthenticator(logger))
@@ -72,9 +72,9 @@ func TestAuthenticationManagerMultipleUsers(t *testing.T) {
 	// Setup
 	logger, _ := zap.NewDevelopment()
 	userProvider := user.NewInMemoryUserProvider()
-	userProvider.CreateUser("alice", "token-alice", []string{"ROLE_USER"}, true)
-	userProvider.CreateUser("bob", "token-bob", []string{"ROLE_ADMIN"}, true)
-	userProvider.CreateUser("charlie", "token-charlie", []string{"ROLE_MODERATOR"}, true)
+	userProvider.CreateUser("alice", "token-alice", []string{"ROLE_USER"}, true, "test-namespace")
+	userProvider.CreateUser("bob", "token-bob", []string{"ROLE_ADMIN"}, true, "test-namespace")
+	userProvider.CreateUser("charlie", "token-charlie", []string{"ROLE_MODERATOR"}, true, "test-namespace")
 
 	authManager := NewAuthenticationManager(userProvider, logger)
 	authManager.AddAuthenticator(NewMockBearerAuthenticator(logger))
@@ -142,8 +142,8 @@ func TestAuthenticationManagerWithUnauthenticatedRequestsInBetween(t *testing.T)
 	// Setup
 	logger, _ := zap.NewDevelopment()
 	userProvider := user.NewInMemoryUserProvider()
-	userProvider.CreateUser("alice", "token-alice", []string{"ROLE_USER"}, true)
-	userProvider.CreateUser("bob", "token-bob", []string{"ROLE_ADMIN"}, true)
+	userProvider.CreateUser("alice", "token-alice", []string{"ROLE_USER"}, true, "test-namespace")
+	userProvider.CreateUser("bob", "token-bob", []string{"ROLE_ADMIN"}, true, "test-namespace")
 
 	authManager := NewAuthenticationManager(userProvider, logger)
 	authManager.AddAuthenticator(NewMockBearerAuthenticator(logger))
@@ -228,7 +228,7 @@ func TestAuthenticationManagerStateless(t *testing.T) {
 	// Setup
 	logger, _ := zap.NewDevelopment()
 	userProvider := user.NewInMemoryUserProvider()
-	userProvider.CreateUser("user1", "token-1", []string{"ROLE_USER"}, true)
+	userProvider.CreateUser("user1", "token-1", []string{"ROLE_USER"}, true, "test-namespace")
 
 	authManager := NewAuthenticationManager(userProvider, logger)
 	authManager.AddAuthenticator(NewMockBearerAuthenticator(logger))

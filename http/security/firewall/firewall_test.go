@@ -222,7 +222,7 @@ func TestApplyFirewallWithACLRule(t *testing.T) {
 
 	// Set up authentication manager with user provider
 	userProvider := user.NewInMemoryUserProvider()
-	userProvider.CreateUser("testuser", "test-token-123", []string{"ROLE_USER"}, true)
+	userProvider.CreateUser("testuser", "test-token-123", []string{"ROLE_USER"}, true, "test-namespace")
 
 	authManager := authenticator.NewAuthenticationManager(userProvider, logger)
 	authManager.AddAuthenticator(bearer.NewBearerTokenAuthenticator(logger))
@@ -236,6 +236,7 @@ func TestApplyFirewallWithACLRule(t *testing.T) {
 	c, _ := gin.CreateTestContext(w)
 
 	// Create a test request with Bearer token
+	// Note: Namespace is now retrieved from the user object, not from headers
 	req, _ := http.NewRequest("GET", "/api/users", nil)
 	req.Header.Set("Authorization", "Bearer test-token-123")
 	c.Request = req
@@ -339,7 +340,7 @@ func TestApplyFirewallWithAuthenticationFailure(t *testing.T) {
 
 	// Set up authentication manager with user provider
 	userProvider := user.NewInMemoryUserProvider()
-	userProvider.CreateUser("testuser", "valid-token", []string{"ROLE_USER"}, true)
+	userProvider.CreateUser("testuser", "valid-token", []string{"ROLE_USER"}, true, "test-namespace")
 
 	authManager := authenticator.NewAuthenticationManager(userProvider, logger)
 	authManager.AddAuthenticator(bearer.NewBearerTokenAuthenticator(logger))
@@ -412,7 +413,7 @@ func TestApplyFirewallIntegrationWithACL(t *testing.T) {
 
 	// Set up authentication manager with user provider
 	userProvider := user.NewInMemoryUserProvider()
-	userProvider.CreateUser("admin", "admin-token-456", []string{"ROLE_ADMIN"}, true)
+	userProvider.CreateUser("admin", "admin-token-456", []string{"ROLE_ADMIN"}, true, "test-namespace")
 
 	authManager := authenticator.NewAuthenticationManager(userProvider, logger)
 	authManager.AddAuthenticator(bearer.NewBearerTokenAuthenticator(logger))
@@ -434,6 +435,7 @@ func TestApplyFirewallIntegrationWithACL(t *testing.T) {
 	c, _ := gin.CreateTestContext(w)
 
 	// Create a test request with Bearer token
+	// Note: Namespace is now retrieved from the user object, not from headers
 	req, _ := http.NewRequest("POST", "/api/admin", nil)
 	req.Header.Set("Authorization", "Bearer admin-token-456")
 	c.Request = req
@@ -559,7 +561,7 @@ func TestApplyFirewallWithSecurityEnabledAndAuthRequired(t *testing.T) {
 
 	// Create user provider
 	userProvider := user.NewInMemoryUserProvider()
-	userProvider.CreateUser("admin", "token-123", []string{"ROLE_ADMIN"}, true)
+	userProvider.CreateUser("admin", "token-123", []string{"ROLE_ADMIN"}, true, "test-namespace")
 
 	// Create authentication manager
 	authManager := authenticator.NewAuthenticationManager(userProvider, logger)
@@ -577,6 +579,7 @@ func TestApplyFirewallWithSecurityEnabledAndAuthRequired(t *testing.T) {
 	}
 
 	// Setup Gin context with valid token
+	// Note: Namespace is now retrieved from the user object, not from headers
 	gin.SetMode(gin.TestMode)
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
