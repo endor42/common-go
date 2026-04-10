@@ -10,8 +10,8 @@ import (
 
 // MockToken is a mock implementation of TokenInterface for testing
 type MockToken struct {
-	User      user.UserInterface
-	Namespace string
+	User         user.UserInterface
+	Organisation string
 }
 
 func (m *MockToken) GetUser() user.UserInterface {
@@ -22,8 +22,8 @@ func (m *MockToken) GetCredentials() string {
 	return "mock-credentials"
 }
 
-func (m *MockToken) GetNamespace() string {
-	return m.Namespace
+func (m *MockToken) GetOrganisation() string {
+	return m.Organisation
 }
 
 // MockUser is a mock implementation of UserInterface for testing

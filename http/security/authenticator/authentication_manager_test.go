@@ -322,19 +322,19 @@ func TestAuthenticationToken(t *testing.T) {
 	if token.GetCredentials() != "credentials" {
 		t.Error("Expected credentials to match")
 	}
-	if token.GetNamespace() != "" {
-		t.Errorf("Expected empty namespace, got %s", token.GetNamespace())
+	if token.GetOrganisation() != "" {
+		t.Errorf("Expected empty organisation, got %s", token.GetOrganisation())
 	}
 
-	// Test with namespace
-	tokenWithNs := NewAuthenticationTokenWithNamespace(mockUser, "credentials", "org-123")
-	if tokenWithNs.GetUser() != mockUser {
+	// Test with organisation
+	tokenWithOrg := NewAuthenticationTokenWithOrganisation(mockUser, "credentials", "org-123")
+	if tokenWithOrg.GetUser() != mockUser {
 		t.Error("Expected user to match")
 	}
-	if tokenWithNs.GetCredentials() != "credentials" {
+	if tokenWithOrg.GetCredentials() != "credentials" {
 		t.Error("Expected credentials to match")
 	}
-	if tokenWithNs.GetNamespace() != "org-123" {
-		t.Errorf("Expected namespace 'org-123', got %s", tokenWithNs.GetNamespace())
+	if tokenWithOrg.GetOrganisation() != "org-123" {
+		t.Errorf("Expected organisation 'org-123', got %s", tokenWithOrg.GetOrganisation())
 	}
 }

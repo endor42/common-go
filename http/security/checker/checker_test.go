@@ -23,8 +23,8 @@ func (m *MockVoter) HasPermission(subject string, permission string, token user.
 
 // MockToken is a mock implementation of TokenInterface for testing
 type MockToken struct {
-	User      user.UserInterface
-	Namespace string
+	User         user.UserInterface
+	Organisation string
 }
 
 func (m *MockToken) GetUser() user.UserInterface {
@@ -35,8 +35,8 @@ func (m *MockToken) GetCredentials() string {
 	return "mock-credentials"
 }
 
-func (m *MockToken) GetNamespace() string {
-	return m.Namespace
+func (m *MockToken) GetOrganisation() string {
+	return m.Organisation
 }
 
 // MockUser is a mock implementation of UserInterface for testing
@@ -189,25 +189,25 @@ func TestHasPermission_MultipleVoters_AllDeny(t *testing.T) {
 	assert.False(t, result)
 }
 
-func TestToken_WithNamespace(t *testing.T) {
+func TestToken_WithOrganisation(t *testing.T) {
 	mockUser := &MockUser{Identifier: "testuser"}
 	mockToken := &MockToken{
-		User:      mockUser,
-		Namespace: "org-123",
+		User:         mockUser,
+		Organisation: "org-123",
 	}
 
-	assert.Equal(t, "org-123", mockToken.GetNamespace())
+	assert.Equal(t, "org-123", mockToken.GetOrganisation())
 	assert.Equal(t, mockUser, mockToken.GetUser())
 }
 
-func TestToken_WithoutNamespace(t *testing.T) {
+func TestToken_WithoutOrganisation(t *testing.T) {
 	mockUser := &MockUser{Identifier: "testuser"}
 	mockToken := &MockToken{
-		User:      mockUser,
-		Namespace: "",
+		User:         mockUser,
+		Organisation: "",
 	}
 
-	assert.Equal(t, "", mockToken.GetNamespace())
+	assert.Equal(t, "", mockToken.GetOrganisation())
 }
 
 // ErrorResponse represents the error response structure
@@ -232,7 +232,7 @@ func TestDenyAccessUnlessGranted_Success(t *testing.T) {
 
 	// Set auth_token in context
 	mockUser := &MockUser{Identifier: "testuser"}
-	mockToken := &MockToken{User: mockUser, Namespace: "org-123"}
+	mockToken := &MockToken{User: mockUser, Organisation: "org-123"}
 	c.Set("auth_token", mockToken)
 
 	// Test DenyAccessUnlessGranted
@@ -257,7 +257,7 @@ func TestDenyAccessUnlessGranted_Denied(t *testing.T) {
 
 	// Set auth_token in context
 	mockUser := &MockUser{Identifier: "testuser"}
-	mockToken := &MockToken{User: mockUser, Namespace: "org-123"}
+	mockToken := &MockToken{User: mockUser, Organisation: "org-123"}
 	c.Set("auth_token", mockToken)
 
 	// Test DenyAccessUnlessGranted
@@ -323,7 +323,7 @@ func TestDenyAccessUnlessGranted_InvalidTokenType(t *testing.T) {
 	assert.Equal(t, "Access denied", response.Message)
 }
 
-func TestDenyAccessUnlessGranted_WithNamespace(t *testing.T) {
+func TestDenyAccessUnlessGranted_WithOrganisation(t *testing.T) {
 	logger := zap.NewNop()
 	checker := NewChecker(logger)
 
@@ -336,9 +336,9 @@ func TestDenyAccessUnlessGranted_WithNamespace(t *testing.T) {
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
 
-	// Set auth_token with namespace in context
+	// Set auth_token with organisation in context
 	mockUser := &MockUser{Identifier: "testuser"}
-	mockToken := &MockToken{User: mockUser, Namespace: "org-456"}
+	mockToken := &MockToken{User: mockUser, Organisation: "org-456"}
 	c.Set("auth_token", mockToken)
 
 	// Test DenyAccessUnlessGranted

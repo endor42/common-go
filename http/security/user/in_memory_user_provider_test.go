@@ -36,8 +36,8 @@ func TestCreateUser(t *testing.T) {
 		t.Errorf("Expected credentials 'token-123', got %s", user.GetEncodedCredentials())
 	}
 
-	if user.GetNamespace() != "test-namespace" {
-		t.Errorf("Expected namespace 'test-namespace', got %s", user.GetNamespace())
+	if user.GetOrganisation() != "test-namespace" {
+		t.Errorf("Expected organisation 'test-namespace', got %s", user.GetOrganisation())
 	}
 
 	if !user.IsEnabled() {

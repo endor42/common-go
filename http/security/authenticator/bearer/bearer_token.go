@@ -9,7 +9,7 @@ import (
 )
 
 // BearerTokenAuthenticator implements the Authenticator interface for Bearer token authentication
-// with support for multi-tenancy via namespace stored with the user
+// with support for multi-tenancy via organisation stored with the user
 type BearerTokenAuthenticator struct {
 	Logger *zap.Logger
 }
@@ -21,11 +21,11 @@ func NewBearerTokenAuthenticator(logger *zap.Logger) *BearerTokenAuthenticator {
 	}
 }
 
-// AuthenticationToken is a simple implementation of TokenInterface with namespace support
+// AuthenticationToken is a simple implementation of TokenInterface with organisation support
 type AuthenticationToken struct {
-	User        user.UserInterface
-	Credentials string
-	Namespace   string
+	User         user.UserInterface
+	Credentials  string
+	Organisation string
 }
 
 // GetUser returns the user associated with this token
@@ -38,9 +38,9 @@ func (t *AuthenticationToken) GetCredentials() string {
 	return t.Credentials
 }
 
-// GetNamespace returns the namespace associated with this token
-func (t *AuthenticationToken) GetNamespace() string {
-	return t.Namespace
+// GetOrganisation returns the organisation associated with this token
+func (t *AuthenticationToken) GetOrganisation() string {
+	return t.Organisation
 }
 
 // Supports checks if the request contains a Bearer token in the Authorization header
@@ -137,31 +137,31 @@ func (b *BearerTokenAuthenticator) CheckCredentials(credentials string, u user.U
 }
 
 // OnAuthenticationSuccess is called when authentication succeeds
-// This method retrieves the namespace from the authenticated user and creates a token with namespace
+// This method retrieves the organisation from the authenticated user and creates a token with organisation
 func (b *BearerTokenAuthenticator) OnAuthenticationSuccess(c *gin.Context, token user.TokenInterface) {
-	// Get namespace from the authenticated user object
-	// Use type assertion to check if user implements GetNamespace()
-	var namespace string
-	if userWithNamespace, ok := token.GetUser().(interface{ GetNamespace() string }); ok {
-		namespace = userWithNamespace.GetNamespace()
+	// Get organisation from the authenticated user object
+	// Use type assertion to check if user implements GetOrganisation()
+	var organisation string
+	if userWithOrganisation, ok := token.GetUser().(interface{ GetOrganisation() string }); ok {
+		organisation = userWithOrganisation.GetOrganisation()
 	}
 
 	b.Logger.Sugar().Infow("Bearer token authentication successful",
 		zap.String("user", token.GetUser().GetUserIdentifier()),
-		zap.String("namespace", namespace))
+		zap.String("organisation", organisation))
 
-	// Create a new token with namespace from the authenticated user
-	tokenWithNamespace := &AuthenticationToken{
-		User:        token.GetUser(),
-		Credentials: token.GetCredentials(),
-		Namespace:   namespace,
+	// Create a new token with organisation from the authenticated user
+	tokenWithOrganisation := &AuthenticationToken{
+		User:         token.GetUser(),
+		Credentials:  token.GetCredentials(),
+		Organisation: organisation,
 	}
 
-	// Store the token with namespace in the context
-	c.Set("auth_token", tokenWithNamespace)
+	// Store the token with organisation in the context
+	c.Set("auth_token", tokenWithOrganisation)
 
 	// Store the user in the context for easy access
-	c.Set("user", tokenWithNamespace.GetUser())
+	c.Set("user", tokenWithOrganisation.GetUser())
 
 	// Continue to the next middleware
 	c.Next()
