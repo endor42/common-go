@@ -93,10 +93,10 @@ func (c *Checker) DenyAccessUnlessGranted(ctx *gin.Context, subject string, perm
 		return false
 	}
 
-	// Get namespace from token for logging
-	namespace := ""
+	// Get organisation from token for logging
+	organisation := ""
 	if token != nil {
-		namespace = token.GetNamespace()
+		organisation = token.GetOrganisation()
 	}
 
 	// Use Security Checker to check permission
@@ -105,7 +105,7 @@ func (c *Checker) DenyAccessUnlessGranted(ctx *gin.Context, subject string, perm
 	if !hasPermission {
 		c.Logger.Sugar().Warnw("Access denied - insufficient permissions",
 			zap.String("user", token.GetUser().GetUserIdentifier()),
-			zap.String("namespace", namespace),
+			zap.String("organisation", organisation),
 			zap.String("subject", subject),
 			zap.String("permission", permission))
 
@@ -120,7 +120,7 @@ func (c *Checker) DenyAccessUnlessGranted(ctx *gin.Context, subject string, perm
 	// Log successful access
 	c.Logger.Sugar().Debugw("Access granted",
 		zap.String("user", token.GetUser().GetUserIdentifier()),
-		zap.String("namespace", namespace),
+		zap.String("organisation", organisation),
 		zap.String("subject", subject),
 		zap.String("permission", permission))
 

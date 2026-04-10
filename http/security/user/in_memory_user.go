@@ -6,7 +6,7 @@ type InMemoryUser struct {
 	Username              string
 	EncodedCredentials    string
 	Roles                 []string
-	Namespace             string // The namespace/tenant this user belongs to
+	Organisation          string // The organisation this user belongs to
 	Enabled               bool
 	AccountNonExpired     bool
 	AccountNonLocked      bool
@@ -37,9 +37,9 @@ func (u *InMemoryUser) GetRoles() []string {
 	return u.Roles
 }
 
-// GetNamespace returns the namespace/tenant this user belongs to
-func (u *InMemoryUser) GetNamespace() string {
-	return u.Namespace
+// GetOrganisation returns the organisation this user belongs to
+func (u *InMemoryUser) GetOrganisation() string {
+	return u.Organisation
 }
 
 // GetEncodedCredentials returns the encoded credentials (token, hashed password, etc.)
@@ -96,8 +96,8 @@ func (u *InMemoryUser) SetCredentialsNonExpired(credentialsNonExpired bool) *InM
 	return u
 }
 
-// SetNamespace sets the namespace/tenant this user belongs to
-func (u *InMemoryUser) SetNamespace(namespace string) *InMemoryUser {
-	u.Namespace = namespace
+// SetOrganisation sets the organisation this user belongs to
+func (u *InMemoryUser) SetOrganisation(organisation string) *InMemoryUser {
+	u.Organisation = organisation
 	return u
 }

@@ -42,7 +42,7 @@ func (p *InMemoryUserProvider) CreateUser(username, credentials string, roles []
 
 	user := NewInMemoryUser(username, credentials, roles)
 	user.SetEnabled(isEnabled)
-	user.SetNamespace(namespace)
+	user.SetOrganisation(namespace)
 
 	// Store by username
 	p.users[username] = user

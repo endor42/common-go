@@ -52,10 +52,10 @@ type TokenInterface interface {
 	// Use with caution as this may contain sensitive information
 	GetCredentials() string
 
-	// GetNamespace returns the namespace/tenant context for this token
-	// This represents the organizational boundary (e.g., organization ID, tenant ID)
+	// GetOrganisation returns the organisation context for this token
+	// This represents the organisational boundary (e.g., organisation ID, tenant ID)
 	// within which the user is operating
-	GetNamespace() string
+	GetOrganisation() string
 }
 
 // UserCheckerInterface defines the interface for checking user account status

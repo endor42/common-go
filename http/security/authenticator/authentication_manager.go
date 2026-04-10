@@ -128,26 +128,26 @@ func (am *AuthenticationManager) Authenticate(c *gin.Context) bool {
 
 // AuthenticationToken is a simple implementation of TokenInterface
 type AuthenticationToken struct {
-	User        user.UserInterface
-	Credentials string
-	Namespace   string
+	User         user.UserInterface
+	Credentials  string
+	Organisation string
 }
 
 // NewAuthenticationToken creates a new authentication token
 func NewAuthenticationToken(u user.UserInterface, credentials string) *AuthenticationToken {
 	return &AuthenticationToken{
-		User:        u,
-		Credentials: credentials,
-		Namespace:   "", // Default to empty namespace
+		User:         u,
+		Credentials:  credentials,
+		Organisation: "", // Default to empty organisation
 	}
 }
 
-// NewAuthenticationTokenWithNamespace creates a new authentication token with namespace
-func NewAuthenticationTokenWithNamespace(u user.UserInterface, credentials string, namespace string) *AuthenticationToken {
+// NewAuthenticationTokenWithOrganisation creates a new authentication token with organisation
+func NewAuthenticationTokenWithOrganisation(u user.UserInterface, credentials string, organisation string) *AuthenticationToken {
 	return &AuthenticationToken{
-		User:        u,
-		Credentials: credentials,
-		Namespace:   namespace,
+		User:         u,
+		Credentials:  credentials,
+		Organisation: organisation,
 	}
 }
 
@@ -161,7 +161,7 @@ func (t *AuthenticationToken) GetCredentials() string {
 	return t.Credentials
 }
 
-// GetNamespace returns the namespace/tenant context for this token
-func (t *AuthenticationToken) GetNamespace() string {
-	return t.Namespace
+// GetOrganisation returns the organisation context for this token
+func (t *AuthenticationToken) GetOrganisation() string {
+	return t.Organisation
 }
