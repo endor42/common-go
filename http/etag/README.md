@@ -204,23 +204,80 @@ if (response2.status === 304) {
 }
 ```
 
-## Performance Benefits
+## Performance Flow
 
-### Without ETags
+### Request Flow with Cache + ETag Integration
+
 ```
-Request → Database Query → JSON Serialization → Network Transfer (10KB)
-Time: 50ms + 10ms + 20ms = 80ms
+┌─────────────────────────────────────────────────┐
+│ Client Request: GET /api/resource               │
+│ Header: If-None-Match: "abc123"                 │
+└─────────────────────────────────────────────────┘
+                    ↓
+        ┌──────────────────────┐
+        │ 1. Check Cache       │
+        │    (Redis/Memory)    │
+        └──────────────────────┘
+           ↓              ↓
+      Cache Hit      Cache Miss
+           ↓              ↓
+  ┌──────────────┐  ┌───────────────┐
+  │ 2. Get       │  │ 3. Query      │
+  │    Cached    │  │    Database   │
+  │    Data +    │  │               │
+  │    ETag      │  │               │
+  └──────────────┘  └───────────────┘
+       ↓                  ↓
+  ┌──────────────┐  ┌───────────────┐
+  │ 3. Compare   │  │ 4. Build      │
+  │    Client    │  │    Response   │
+  │    ETag with │  │               │
+  │    Cached    │  └───────────────┘
+  │    ETag      │        ↓
+  └──────────────┘  ┌───────────────┐
+       ↓    ↓       │ 5. Generate   │
+    Match  No Match │    ETag from  │
+       ↓      ↓     │    Response   │
+  ┌──────┐ ┌──────┐└───────────────┘
+  │ 304  │ │ 200  │      ↓
+  │ Not  │ │ OK   │ ┌───────────────┐
+  │ Mod. │ │+ETag │ │ 6. Store in   │
+  │      │ │+Data │ │    Cache with │
+  └──────┘ └──────┘ │    ETag       │
+                    └───────────────┘
+   ~200B    ~10KB         ↓
+                    ┌──────────┐
+                    │ 200 OK   │
+                    │ +ETag    │
+                    │ +Data    │
+                    └──────────┘
+                      ~10KB
+```
+
+### Performance Comparison
+
+**Scenario 1: Cache Miss (First Request)**
+```
+Request → Database Query → JSON Serialization → ETag Generation → Cache Store → Network Transfer
+Time: 50ms + 10ms + 1ms + 2ms + 20ms = 83ms
 Bandwidth: 10KB
 ```
 
-### With ETags (Cache Hit + ETag Match)
+**Scenario 2: Cache Hit + ETag Mismatch (Data Changed)**
 ```
-Request → Cache Lookup → ETag Check → 304 Response
-Time: 5ms + 1ms + 1ms = 7ms
-Bandwidth: ~200 bytes (headers only)
+Request → Cache Lookup → ETag Compare → Network Transfer
+Time: 5ms + 1ms + 20ms = 26ms (3x faster)
+Bandwidth: 10KB
 ```
 
-**Result: 11x faster, 98% less bandwidth!**
+**Scenario 3: Cache Hit + ETag Match (Best Case)**
+```
+Request → Cache Lookup → ETag Compare → 304 Response
+Time: 5ms + 1ms + 1ms = 7ms (12x faster)
+Bandwidth: ~200 bytes (headers only - 98% reduction)
+```
+
+**Result: Up to 12x faster, 98% less bandwidth!**
 
 ## Best Practices
 
