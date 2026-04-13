@@ -3,6 +3,7 @@ package checker
 import (
 	"net/http"
 
+	"github.com/endor42/common-go/http/problem"
 	"github.com/endor42/common-go/http/security/user"
 	"github.com/endor42/common-go/http/security/voter"
 	"github.com/gin-gonic/gin"
@@ -74,13 +75,10 @@ func (c *Checker) DenyAccessUnlessGranted(ctx *gin.Context, subject string, perm
 	tokenValue, exists := ctx.Get("auth_token")
 	if !exists {
 		c.Logger.Error("Token not found in context")
-		ctx.Header("Content-Type", "application/problem+json")
-		ctx.JSON(http.StatusForbidden, gin.H{
-			"type":   "https://common-go.endor42.com/problems/access-denied",
-			"title":  "Access denied",
-			"status": http.StatusForbidden,
-			"detail": "Authentication token not found in context",
-		})
+		problem.Write(ctx, http.StatusForbidden,
+			"https://common-go.endor42.com/problems/access-denied",
+			"Access denied",
+			"Authentication token not found in context")
 		return false
 	}
 
@@ -88,13 +86,10 @@ func (c *Checker) DenyAccessUnlessGranted(ctx *gin.Context, subject string, perm
 	token, ok := tokenValue.(user.TokenInterface)
 	if !ok {
 		c.Logger.Error("Invalid token type in context")
-		ctx.Header("Content-Type", "application/problem+json")
-		ctx.JSON(http.StatusForbidden, gin.H{
-			"type":   "https://common-go.endor42.com/problems/access-denied",
-			"title":  "Access denied",
-			"status": http.StatusForbidden,
-			"detail": "Invalid authentication token type",
-		})
+		problem.Write(ctx, http.StatusForbidden,
+			"https://common-go.endor42.com/problems/access-denied",
+			"Access denied",
+			"Invalid authentication token type")
 		return false
 	}
 
@@ -114,13 +109,10 @@ func (c *Checker) DenyAccessUnlessGranted(ctx *gin.Context, subject string, perm
 			zap.String("subject", subject),
 			zap.String("permission", permission))
 
-		ctx.Header("Content-Type", "application/problem+json")
-		ctx.JSON(http.StatusForbidden, gin.H{
-			"type":   "https://common-go.endor42.com/problems/access-denied",
-			"title":  "Access denied",
-			"status": http.StatusForbidden,
-			"detail": "Insufficient permissions",
-		})
+		problem.Write(ctx, http.StatusForbidden,
+			"https://common-go.endor42.com/problems/access-denied",
+			"Access denied",
+			"Insufficient permissions")
 		return false
 	}
 
