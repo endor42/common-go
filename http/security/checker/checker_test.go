@@ -210,11 +210,12 @@ func TestToken_WithoutOrganisation(t *testing.T) {
 	assert.Equal(t, "", mockToken.GetOrganisation())
 }
 
-// ErrorResponse represents the error response structure
-type ErrorResponse struct {
-	Code    int    `json:"code"`
-	Status  string `json:"status"`
-	Message string `json:"message"`
+// ProblemDetail represents RFC 7807 Problem Details for HTTP APIs
+type ProblemDetail struct {
+	Type   string `json:"type"`
+	Title  string `json:"title"`
+	Status int    `json:"status"`
+	Detail string `json:"detail"`
 }
 
 func TestDenyAccessUnlessGranted_Success(t *testing.T) {
@@ -266,12 +267,13 @@ func TestDenyAccessUnlessGranted_Denied(t *testing.T) {
 	assert.False(t, result)
 	assert.Equal(t, http.StatusForbidden, w.Code)
 
-	var response ErrorResponse
+	var response ProblemDetail
 	err := json.Unmarshal(w.Body.Bytes(), &response)
 	assert.NoError(t, err)
-	assert.Equal(t, http.StatusForbidden, response.Code)
-	assert.Equal(t, "Forbidden", response.Status)
-	assert.Equal(t, "Access denied", response.Message)
+	assert.Equal(t, http.StatusForbidden, response.Status)
+	assert.Equal(t, "Access denied", response.Title)
+	assert.Equal(t, "Insufficient permissions", response.Detail)
+	assert.Equal(t, "https://common-go.endor42.com/problems/access-denied", response.Type)
 }
 
 func TestDenyAccessUnlessGranted_NoToken(t *testing.T) {
@@ -289,12 +291,13 @@ func TestDenyAccessUnlessGranted_NoToken(t *testing.T) {
 	assert.False(t, result)
 	assert.Equal(t, http.StatusForbidden, w.Code)
 
-	var response ErrorResponse
+	var response ProblemDetail
 	err := json.Unmarshal(w.Body.Bytes(), &response)
 	assert.NoError(t, err)
-	assert.Equal(t, http.StatusForbidden, response.Code)
-	assert.Equal(t, "Forbidden", response.Status)
-	assert.Equal(t, "Access denied", response.Message)
+	assert.Equal(t, http.StatusForbidden, response.Status)
+	assert.Equal(t, "Access denied", response.Title)
+	assert.Equal(t, "Authentication token not found in context", response.Detail)
+	assert.Equal(t, "https://common-go.endor42.com/problems/access-denied", response.Type)
 }
 
 func TestDenyAccessUnlessGranted_InvalidTokenType(t *testing.T) {
@@ -315,12 +318,13 @@ func TestDenyAccessUnlessGranted_InvalidTokenType(t *testing.T) {
 	assert.False(t, result)
 	assert.Equal(t, http.StatusForbidden, w.Code)
 
-	var response ErrorResponse
+	var response ProblemDetail
 	err := json.Unmarshal(w.Body.Bytes(), &response)
 	assert.NoError(t, err)
-	assert.Equal(t, http.StatusForbidden, response.Code)
-	assert.Equal(t, "Forbidden", response.Status)
-	assert.Equal(t, "Access denied", response.Message)
+	assert.Equal(t, http.StatusForbidden, response.Status)
+	assert.Equal(t, "Access denied", response.Title)
+	assert.Equal(t, "Invalid authentication token type", response.Detail)
+	assert.Equal(t, "https://common-go.endor42.com/problems/access-denied", response.Type)
 }
 
 func TestDenyAccessUnlessGranted_WithOrganisation(t *testing.T) {

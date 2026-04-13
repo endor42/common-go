@@ -67,16 +67,19 @@ func (c *Checker) HasPermission(subject string, permission string, token user.To
 
 // DenyAccessUnlessGranted checks if the user has permission and returns false if access is denied
 // This is a convenience method for Gin handlers that automatically sends a 403 Forbidden response
+// using RFC 7807 Problem Details format
 // Returns true if access is granted, false if denied (and response already sent)
 func (c *Checker) DenyAccessUnlessGranted(ctx *gin.Context, subject string, permission string) bool {
 	// Get the authentication token from the context
 	tokenValue, exists := ctx.Get("auth_token")
 	if !exists {
 		c.Logger.Error("Token not found in context")
+		ctx.Header("Content-Type", "application/problem+json")
 		ctx.JSON(http.StatusForbidden, gin.H{
-			"code":    http.StatusForbidden,
-			"status":  "Forbidden",
-			"message": "Access denied",
+			"type":   "https://common-go.endor42.com/problems/access-denied",
+			"title":  "Access denied",
+			"status": http.StatusForbidden,
+			"detail": "Authentication token not found in context",
 		})
 		return false
 	}
@@ -85,10 +88,12 @@ func (c *Checker) DenyAccessUnlessGranted(ctx *gin.Context, subject string, perm
 	token, ok := tokenValue.(user.TokenInterface)
 	if !ok {
 		c.Logger.Error("Invalid token type in context")
+		ctx.Header("Content-Type", "application/problem+json")
 		ctx.JSON(http.StatusForbidden, gin.H{
-			"code":    http.StatusForbidden,
-			"status":  "Forbidden",
-			"message": "Access denied",
+			"type":   "https://common-go.endor42.com/problems/access-denied",
+			"title":  "Access denied",
+			"status": http.StatusForbidden,
+			"detail": "Invalid authentication token type",
 		})
 		return false
 	}
@@ -109,10 +114,12 @@ func (c *Checker) DenyAccessUnlessGranted(ctx *gin.Context, subject string, perm
 			zap.String("subject", subject),
 			zap.String("permission", permission))
 
+		ctx.Header("Content-Type", "application/problem+json")
 		ctx.JSON(http.StatusForbidden, gin.H{
-			"code":    http.StatusForbidden,
-			"status":  "Forbidden",
-			"message": "Access denied",
+			"type":   "https://common-go.endor42.com/problems/access-denied",
+			"title":  "Access denied",
+			"status": http.StatusForbidden,
+			"detail": "Insufficient permissions",
 		})
 		return false
 	}
