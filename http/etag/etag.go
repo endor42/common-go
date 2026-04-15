@@ -10,6 +10,35 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// MetricsRecorder is an optional interface for recording ETag hit/miss metrics.
+// Applications can implement this to track ETag effectiveness using their
+// preferred metrics system (Prometheus, StatsD, etc.).
+//
+// This interface allows the etag package to remain decoupled from any specific
+// metrics implementation while still enabling observability.
+//
+// Example Prometheus implementation:
+//
+//	type ETagMetrics struct {
+//	    hits   *prometheus.CounterVec
+//	    misses *prometheus.CounterVec
+//	}
+//
+//	func (m *ETagMetrics) RecordHit(endpoint, namespace string) {
+//	    m.hits.WithLabelValues(endpoint, namespace).Inc()
+//	}
+//
+//	func (m *ETagMetrics) RecordMiss(endpoint, namespace string) {
+//	    m.misses.WithLabelValues(endpoint, namespace).Inc()
+//	}
+type MetricsRecorder interface {
+	// RecordHit is called when an ETag matches and a 304 Not Modified is returned
+	RecordHit(endpoint, namespace string)
+
+	// RecordMiss is called when a client sends If-None-Match but the ETag doesn't match
+	RecordMiss(endpoint, namespace string)
+}
+
 // GenerateMD5 generates a strong ETag using MD5 hash of the provided data.
 // Returns ETag in format: "a1b2c3d4e5f6" (quoted, no W/ prefix for strong ETags)
 //
@@ -116,6 +145,68 @@ func CheckAndRespond(c *gin.Context, etag string) bool {
 		c.Status(http.StatusNotModified)
 		c.Writer.WriteHeaderNow()
 		return true
+	}
+
+	return false
+}
+
+// CheckAndRespondWithMetrics is like CheckAndRespond but also records metrics.
+//
+// This function checks If-None-Match and sends a 304 Not Modified response if the
+// ETag matches, while recording hit/miss metrics for observability.
+//
+// Returns true if 304 was sent (caller should return immediately).
+// Returns false if no match (caller should continue with 200 response).
+//
+// Metrics are only recorded when:
+//   - Hit: ETag matches and 304 is sent
+//   - Miss: Client sent If-None-Match but ETag doesn't match
+//   - Neither: Client didn't send If-None-Match (no metric recorded)
+//
+// Example usage in a handler:
+//
+//	func ListPermissions(c *gin.Context) {
+//	    // ... get from cache ...
+//	    if cacheHit {
+//	        // Check ETag and record metrics
+//	        if etag.CheckAndRespondWithMetrics(c, cachedResult.ETag, etagMetrics, "permissions:list", namespace) {
+//	            return  // 304 sent - metric recorded as hit
+//	        }
+//	        // ETag didn't match - metric recorded as miss
+//	        // Continue with 200 response...
+//	    }
+//	}
+func CheckAndRespondWithMetrics(c *gin.Context, etag string, metrics MetricsRecorder, endpoint, namespace string) bool {
+	if etag == "" {
+		return false
+	}
+
+	// Always set ETag header
+	c.Header("ETag", etag)
+
+	// Check If-None-Match
+	ifNoneMatch := c.GetHeader("If-None-Match")
+	if ifNoneMatch == "" {
+		// No If-None-Match header - don't record any metric
+		return false
+	}
+
+	// If matches, send 304 and record hit
+	if Matches(ifNoneMatch, etag) {
+		c.Status(http.StatusNotModified)
+		c.Writer.WriteHeaderNow()
+
+		// Record hit metric
+		if metrics != nil {
+			metrics.RecordHit(endpoint, namespace)
+		}
+
+		return true
+	}
+
+	// ETag didn't match - record miss
+	if metrics != nil {
+		metrics.RecordMiss(endpoint, namespace)
 	}
 
 	return false

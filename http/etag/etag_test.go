@@ -257,3 +257,148 @@ func TestNormalizeETag(t *testing.T) {
 		})
 	}
 }
+
+// MockMetricsRecorder is a mock implementation of MetricsRecorder for testing
+type MockMetricsRecorder struct {
+	Hits   map[string]int // key: "endpoint:namespace"
+	Misses map[string]int // key: "endpoint:namespace"
+}
+
+func NewMockMetricsRecorder() *MockMetricsRecorder {
+	return &MockMetricsRecorder{
+		Hits:   make(map[string]int),
+		Misses: make(map[string]int),
+	}
+}
+
+func (m *MockMetricsRecorder) RecordHit(endpoint, namespace string) {
+	key := endpoint + ":" + namespace
+	m.Hits[key]++
+}
+
+func (m *MockMetricsRecorder) RecordMiss(endpoint, namespace string) {
+	key := endpoint + ":" + namespace
+	m.Misses[key]++
+}
+
+func TestCheckAndRespondWithMetrics(t *testing.T) {
+	tests := []struct {
+		name           string
+		etag           string
+		ifNoneMatch    string
+		expectStatus   int
+		expectReturn   bool
+		expectHit      bool
+		expectMiss     bool
+		expectNoMetric bool
+	}{
+		{
+			name:         "ETag matches - returns 304 and records hit",
+			etag:         `"abc123"`,
+			ifNoneMatch:  `"abc123"`,
+			expectStatus: http.StatusNotModified,
+			expectReturn: true,
+			expectHit:    true,
+		},
+		{
+			name:         "ETag doesn't match - returns false and records miss",
+			etag:         `"abc123"`,
+			ifNoneMatch:  `"def456"`,
+			expectStatus: 0,
+			expectReturn: false,
+			expectMiss:   true,
+		},
+		{
+			name:           "No If-None-Match header - no metric recorded",
+			etag:           `"abc123"`,
+			ifNoneMatch:    "",
+			expectStatus:   0,
+			expectReturn:   false,
+			expectNoMetric: true,
+		},
+		{
+			name:           "Empty ETag - returns false, no metric",
+			etag:           "",
+			ifNoneMatch:    `"abc123"`,
+			expectStatus:   0,
+			expectReturn:   false,
+			expectNoMetric: true,
+		},
+		{
+			name:         "Multiple ETags - matches second - records hit",
+			etag:         `"def456"`,
+			ifNoneMatch:  `"abc123", "def456"`,
+			expectStatus: http.StatusNotModified,
+			expectReturn: true,
+			expectHit:    true,
+		},
+		{
+			name:         "Wildcard - records hit",
+			etag:         `"abc123"`,
+			ifNoneMatch:  "*",
+			expectStatus: http.StatusNotModified,
+			expectReturn: true,
+			expectHit:    true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			c.Request = httptest.NewRequest(http.MethodGet, "/test", nil)
+
+			if tt.ifNoneMatch != "" {
+				c.Request.Header.Set("If-None-Match", tt.ifNoneMatch)
+			}
+
+			// Create mock metrics recorder
+			metrics := NewMockMetricsRecorder()
+			endpoint := "test:endpoint"
+			namespace := "test-ns"
+
+			// Call function
+			result := CheckAndRespondWithMetrics(c, tt.etag, metrics, endpoint, namespace)
+
+			// Verify return value
+			assert.Equal(t, tt.expectReturn, result)
+
+			// Verify status code
+			if tt.expectStatus != 0 {
+				assert.Equal(t, tt.expectStatus, w.Code)
+			}
+
+			// Verify ETag header is set (if ETag is not empty)
+			if tt.etag != "" {
+				assert.Equal(t, tt.etag, w.Header().Get("ETag"))
+			}
+
+			// Verify metrics
+			key := endpoint + ":" + namespace
+			if tt.expectHit {
+				assert.Equal(t, 1, metrics.Hits[key], "Expected hit to be recorded")
+				assert.Equal(t, 0, metrics.Misses[key], "Expected no miss to be recorded")
+			} else if tt.expectMiss {
+				assert.Equal(t, 0, metrics.Hits[key], "Expected no hit to be recorded")
+				assert.Equal(t, 1, metrics.Misses[key], "Expected miss to be recorded")
+			} else if tt.expectNoMetric {
+				assert.Equal(t, 0, metrics.Hits[key], "Expected no hit to be recorded")
+				assert.Equal(t, 0, metrics.Misses[key], "Expected no miss to be recorded")
+			}
+		})
+	}
+}
+
+func TestCheckAndRespondWithMetrics_NilMetrics(t *testing.T) {
+	// Test that nil metrics doesn't cause panic
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/test", nil)
+	c.Request.Header.Set("If-None-Match", `"abc123"`)
+
+	// Should not panic with nil metrics
+	result := CheckAndRespondWithMetrics(c, `"abc123"`, nil, "test", "ns")
+
+	assert.True(t, result)
+	assert.Equal(t, http.StatusNotModified, w.Code)
+}
