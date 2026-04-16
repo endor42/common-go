@@ -165,26 +165,56 @@ Subscribers register for event patterns. The router supports:
 
 ## 🔌 Adapter Implementations
 
+### Adapter Types
+
+Adapters fall into two categories:
+
+**Testing/Development Adapters** (No persistence, no retries):
+- Fire-and-forget delivery
+- Events lost if subscriber fails
+- Fast and simple
+- **Use case:** Testing and local development only
+
+**Production Adapters** (Persistent, ACK-based, auto-retry):
+- Durable storage
+- Message acknowledgment (ACK/NACK)
+- Automatic retries with configurable backoff
+- Dead Letter Queue support
+- **Use case:** Production deployments
+
 ### Planned Adapters
 
-1. **RedisAdapter** - Redis Pub/Sub
-   - Fast, in-memory
-   - Good for same-datacenter communication
-   - No persistence guarantees
-   - Uses Redis PUBLISH/SUBSCRIBE
+1. **MemoryAdapter** (Testing/Development)
+   - In-process Go channels
+   - No persistence
+   - No acknowledgment or retries
+   - Fast, zero network overhead
+   - **Use case:** Unit tests, local development
 
-2. **PubSubAdapter** - Google Cloud Pub/Sub
-   - Durable, persistent
-   - Cross-datacenter
-   - At-least-once delivery
+2. **RedisPubSubAdapter** (Testing/Development)
+   - Redis PUBLISH/SUBSCRIBE
+   - No persistence (fire-and-forget)
+   - No acknowledgment or retries
+   - Fast, real Redis transport
+   - **Use case:** Integration tests, local development with Redis
+
+3. **RedisStreamAdapter** (Production)
+   - Redis Streams with consumer groups
+   - Persistent (survives restarts)
+   - ACK-based with automatic retries
+   - Consumer groups for load balancing
+   - Dead Letter Queue support
+   - **Use case:** Production (single region/datacenter)
+
+4. **PubSubAdapter** (Production - Future)
+   - Google Cloud Pub/Sub
+   - Durable, persistent storage
+   - At-least-once delivery guarantee
+   - Cross-datacenter, multi-region
    - Message retention and replay
+   - **Use case:** Production (multi-region deployments)
 
-3. **MemoryAdapter** - In-process channels
-   - Testing and local development
-   - Same-process communication only
-   - No network overhead
-
-4. **Future**: Kafka, RabbitMQ, NATS, AWS SNS/SQS
+5. **Future Adapters**: Kafka, RabbitMQ, NATS, AWS SNS/SQS
 
 ---
 
@@ -485,36 +515,53 @@ contracts/events/
 
 ### Phase 1: Core Interfaces & Memory Adapter (Week 1)
 - ✅ Define all core interfaces
-- ✅ Implement Event struct
+- ✅ Implement Event struct with ID, Name, Payload, Metadata
 - ✅ Implement EventDispatcher
 - ✅ Implement EventListener
-- ✅ Implement EventRouter with pattern matching
-- ✅ Implement MemoryAdapter
+- ✅ Implement EventRouter with pattern matching (including version patterns)
+- ✅ Implement MemoryAdapter (testing/local dev)
 - ✅ Write comprehensive tests
 
-### Phase 2: Redis Adapter (Week 2)
-- ✅ Implement RedisAdapter
+**Deliverable:** Fully working event system with in-memory transport
+
+### Phase 2: Redis Stream Adapter (Week 2)
+- ✅ Implement RedisStreamAdapter (persistent, ACK-based)
+- ✅ Consumer groups for load balancing
+- ✅ Message acknowledgment (ACK/NACK)
 - ✅ Connection pooling
 - ✅ Error handling and reconnection
 - ✅ Integration tests with real Redis
+- ✅ Dead Letter Queue support
 
-### Phase 3: Google PubSub Adapter (Week 3)
-- ✅ Implement PubSubAdapter
+**Deliverable:** Production-ready Redis Stream adapter with persistence
+
+### Phase 3: Metrics & Observability (Week 3)
+- ✅ Prometheus metrics for dispatcher and listeners
+- ✅ Correlation ID propagation
+- ✅ Logging hooks and structured logging
+- ✅ Performance benchmarks
+- ✅ Metrics dashboards examples
+
+**Deliverable:** Full observability for event system
+
+### Phase 4: Documentation & Examples (Week 4)
+- ✅ Complete README with quick start
+- ✅ Usage examples for all adapters
+- ✅ Integration guide for IAM service
+- ✅ Best practices documentation
+- ✅ Troubleshooting guide
+
+**Deliverable:** Production-ready documentation (Version 1.0 Complete)
+
+### Phase 5: Google PubSub Adapter (Future)
+- ✅ Implement PubSubAdapter (when needed for multi-region)
 - ✅ Message acknowledgment
 - ✅ Error handling
 - ✅ Integration tests with PubSub emulator
 
-### Phase 4: Metrics & Observability (Week 4)
-- ✅ Prometheus metrics
-- ✅ Correlation ID support
-- ✅ Logging hooks
-- ✅ Performance benchmarks
+**Deliverable:** Cloud-native adapter for multi-region deployments
 
-### Phase 5: Documentation & Examples (Week 5)
-- ✅ Complete README
-- ✅ Usage examples
-- ✅ Integration with IAM service
-- ✅ Best practices guide
+**Note:** Phases 1-4 deliver a production-ready system with Redis Streams. Phase 5 (PubSub) can be added later when multi-region support is needed.
 
 ---
 
