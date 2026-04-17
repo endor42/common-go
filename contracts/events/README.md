@@ -121,6 +121,8 @@ Examples:
 ### MemoryAdapter (Testing/Development)
 
 ```go
+import "github.com/endor42/common-go/contracts/events/adapters/memory"
+
 adapter := memory.NewAdapter()
 ```
 
@@ -129,12 +131,41 @@ adapter := memory.NewAdapter()
 - No acknowledgment
 - Fast, zero network overhead
 
-### RedisStreamAdapter (Coming Soon - Phase 2)
+### RedisStreamAdapter (Production)
 
+```go
+import (
+    "github.com/endor42/common-go/contracts/events/adapters/redis"
+    goredis "github.com/redis/go-redis/v9"
+)
+
+// Create Redis client
+client := goredis.NewClient(&goredis.Options{
+    Addr: "localhost:6379",
+})
+
+// Create adapter with default config
+config := redis.DefaultStreamConfig("events", "my-group", "consumer-1")
+adapter, err := redis.NewStreamAdapter(client, config)
+```
+
+**Features:**
 - Redis Streams with consumer groups
-- Persistent, ACK-based
-- Automatic retries
-- Production ready
+- Persistent (events survive restarts)
+- ACK-based (messages must be acknowledged)
+- Automatic retries via pending list
+- Dead Letter Queue for failed messages
+- Load balancing across consumers
+
+**Configuration:**
+- `StreamName` - Redis stream key
+- `ConsumerGroup` - Consumer group name
+- `ConsumerName` - Unique consumer identifier
+- `MaxRetries` - Max retry attempts (default: 5)
+- `RetryTimeout` - Time before retry (default: 30s)
+- `DLQEnabled` - Enable Dead Letter Queue (default: true)
+
+**Use case:** Production (single region/datacenter)
 
 ### PubSubAdapter (Coming Soon - Phase 5)
 
@@ -158,9 +189,14 @@ See the `docs/` directory for:
 
 ## Status
 
-**Version:** 1.0.0 (Phase 1 Complete)  
-**Tests:** 56 passing  
-**Coverage:** Core + MemoryAdapter
+**Version:** 1.1.0 (Phase 2 Complete)
+**Tests:** 78 passing
+**Coverage:** Core + MemoryAdapter + RedisStreamAdapter
+
+**Adapters:**
+- ✅ MemoryAdapter (testing/dev)
+- ✅ RedisStreamAdapter (production)
+- ⏳ PubSubAdapter (planned)
 
 ## License
 
