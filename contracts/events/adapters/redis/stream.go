@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/endor42/common-go/contracts/events"
 	goredis "github.com/redis/go-redis/v9"
@@ -149,6 +150,7 @@ func (a *StreamAdapter) isClosed() bool {
 // This method:
 //   - Serializes the event to JSON
 //   - Publishes to Redis Stream via XADD
+//   - Adds retry tracking metadata
 //   - Returns immediately after publish (fire-and-forget)
 //
 // Thread-safe: This method can be called concurrently.
@@ -167,11 +169,12 @@ func (a *StreamAdapter) Publish(ctx context.Context, event *events.Event) error 
 		return fmt.Errorf("serialization failed: %w", err)
 	}
 
-	// Publish to Redis Stream using XADD
+	// Publish to Redis Stream using XADD with retry metadata
 	_, err = a.client.XAdd(ctx, &goredis.XAddArgs{
 		Stream: a.config.StreamName,
 		Values: map[string]interface{}{
-			"event": data,
+			"event":       data,
+			"retry_count": 0, // Initial retry count
 		},
 	}).Result()
 
@@ -211,6 +214,9 @@ func (a *StreamAdapter) Subscribe(ctx context.Context) (<-chan *events.Event, er
 
 	// Start background consumer
 	go a.consumeEvents(consumerCtx, eventChan)
+
+	// Start background worker to claim pending messages
+	go a.claimPendingMessages(consumerCtx, eventChan)
 
 	return eventChan, nil
 }
@@ -279,6 +285,13 @@ func (a *StreamAdapter) processMessage(ctx context.Context, message goredis.XMes
 		return nil, fmt.Errorf("invalid message format: missing event field")
 	}
 
+	// Extract retry count (default to 0 if not present)
+	retryCount := 0
+	if retryCountValue, ok := message.Values["retry_count"].(string); ok {
+		// Redis returns all values as strings, parse it
+		fmt.Sscanf(retryCountValue, "%d", &retryCount)
+	}
+
 	// Deserialize event
 	event, err := a.deserializeEvent(eventData)
 	if err != nil {
@@ -293,7 +306,7 @@ func (a *StreamAdapter) processMessage(ctx context.Context, message goredis.XMes
 
 	// Set NACK function (called when event processing fails)
 	event.SetNackFunc(func(nackCtx context.Context) error {
-		return a.nackMessage(nackCtx, messageID)
+		return a.nackMessage(nackCtx, messageID, retryCount)
 	})
 
 	return event, nil
@@ -314,9 +327,130 @@ func (a *StreamAdapter) ackMessage(ctx context.Context, messageID string) error 
 }
 
 // nackMessage handles negative acknowledgment (don't ACK, let it retry).
-func (a *StreamAdapter) nackMessage(ctx context.Context, messageID string) error {
+// If retry count exceeds max retries, move to DLQ.
+func (a *StreamAdapter) nackMessage(ctx context.Context, messageID string, retryCount int) error {
+	// Check if we've exceeded max retries
+	if retryCount >= a.config.MaxRetries {
+		// Move to DLQ if enabled
+		if a.config.DLQEnabled {
+			if err := a.moveToDLQ(ctx, messageID); err != nil {
+				// Log error but don't fail (message stays in pending)
+				return err
+			}
+		}
+
+		// ACK the original message to remove from pending list
+		// (it's now in DLQ or we've given up)
+		return a.ackMessage(ctx, messageID)
+	}
+
 	// For NACK, we simply don't call XACK
 	// The message stays in the pending list and will be retried
-	// We could optionally increment a retry counter here
+	return nil
+}
+
+// claimPendingMessages is a background worker that claims idle pending messages.
+func (a *StreamAdapter) claimPendingMessages(ctx context.Context, eventChan chan<- *events.Event) {
+	ticker := time.NewTicker(a.config.RetryTimeout)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			// Get pending messages
+			pending, err := a.client.XPendingExt(ctx, &goredis.XPendingExtArgs{
+				Stream: a.config.StreamName,
+				Group:  a.config.ConsumerGroup,
+				Start:  "-",
+				End:    "+",
+				Count:  a.config.BatchSize,
+			}).Result()
+
+			if err != nil {
+				// Log error and continue
+				continue
+			}
+
+			// Claim idle messages
+			for _, p := range pending {
+				// Only claim if idle longer than ClaimMinIdleTime
+				if p.Idle < a.config.ClaimMinIdleTime {
+					continue
+				}
+
+				// Claim the message
+				claimed, err := a.client.XClaim(ctx, &goredis.XClaimArgs{
+					Stream:   a.config.StreamName,
+					Group:    a.config.ConsumerGroup,
+					Consumer: a.config.ConsumerName,
+					MinIdle:  a.config.ClaimMinIdleTime,
+					Messages: []string{p.ID},
+				}).Result()
+
+				if err != nil {
+					// Log error and continue
+					continue
+				}
+
+				// Process claimed messages
+				for _, message := range claimed {
+					// Increment retry count
+					retryCount := 0
+					if retryCountValue, ok := message.Values["retry_count"].(string); ok {
+						fmt.Sscanf(retryCountValue, "%d", &retryCount)
+					}
+					retryCount++
+
+					// Update retry count in the message
+					message.Values["retry_count"] = fmt.Sprintf("%d", retryCount)
+
+					// Process the message
+					event, err := a.processMessage(ctx, message)
+					if err != nil {
+						// Log error and continue
+						continue
+					}
+
+					// Send to channel
+					select {
+					case eventChan <- event:
+						// Event sent for retry
+					case <-ctx.Done():
+						return
+					}
+				}
+			}
+		}
+	}
+}
+
+// moveToDLQ moves a message to the Dead Letter Queue.
+func (a *StreamAdapter) moveToDLQ(ctx context.Context, messageID string) error {
+	// Read the message from pending
+	messages, err := a.client.XRange(ctx, a.config.StreamName, messageID, messageID).Result()
+	if err != nil || len(messages) == 0 {
+		return fmt.Errorf("failed to read message %s: %w", messageID, err)
+	}
+
+	message := messages[0]
+
+	// Add to DLQ stream with original data + metadata
+	_, err = a.client.XAdd(ctx, &goredis.XAddArgs{
+		Stream: a.config.DLQStreamName,
+		Values: map[string]interface{}{
+			"event":               message.Values["event"],
+			"original_stream":     a.config.StreamName,
+			"original_message_id": messageID,
+			"retry_count":         a.config.MaxRetries,
+			"moved_at":            time.Now().UTC().Format(time.RFC3339),
+		},
+	}).Result()
+
+	if err != nil {
+		return fmt.Errorf("failed to add to DLQ: %w", err)
+	}
+
 	return nil
 }

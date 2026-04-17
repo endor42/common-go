@@ -1,3 +1,4 @@
+//go:build integration
 // +build integration
 
 package redis
@@ -177,4 +178,135 @@ func TestIntegration_AckAndPending(t *testing.T) {
 	pending, err := client.XPending(ctx, streamName, config.ConsumerGroup).Result()
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), pending.Count, "Should have 1 pending message")
+}
+
+func TestIntegration_RetryLogic(t *testing.T) {
+	client := setupRedis(t)
+	defer client.Close()
+
+	streamName := "test:integration:retry"
+	defer cleanupRedis(t, client, streamName)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// Create adapter with short retry timeout
+	config := DefaultStreamConfig(streamName, "test-group", "test-consumer")
+	config.RetryTimeout = 2 * time.Second
+	config.ClaimMinIdleTime = 1 * time.Second
+	config.MaxRetries = 3
+	config.DLQEnabled = false // Disable DLQ for this test
+
+	adapter, err := NewStreamAdapter(client, config)
+	require.NoError(t, err)
+	defer adapter.Close()
+
+	// Subscribe
+	eventChan, err := adapter.Subscribe(ctx)
+	require.NoError(t, err)
+
+	// Publish event
+	event := events.NewEvent("test.v1", map[string]interface{}{"test": "retry"})
+	err = adapter.Publish(ctx, event)
+	require.NoError(t, err)
+
+	// Receive event first time
+	var firstAttempt *events.Event
+	select {
+	case firstAttempt = <-eventChan:
+		assert.Equal(t, event.ID, firstAttempt.ID)
+		// NACK (don't ACK) - should trigger retry
+		err = firstAttempt.Nack(ctx)
+		assert.NoError(t, err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("Timeout waiting for first event")
+	}
+
+	// Wait for retry mechanism to kick in
+	time.Sleep(3 * time.Second)
+
+	// Should receive the event again (retry)
+	select {
+	case retryAttempt := <-eventChan:
+		assert.Equal(t, event.ID, retryAttempt.ID)
+		// ACK this time
+		err = retryAttempt.Ack(ctx)
+		assert.NoError(t, err)
+		t.Log("Event successfully retried and ACKed")
+	case <-time.After(5 * time.Second):
+		t.Fatal("Timeout waiting for retry")
+	}
+
+	// Verify no pending messages
+	pending, err := client.XPending(ctx, streamName, config.ConsumerGroup).Result()
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), pending.Count, "Should have 0 pending messages after ACK")
+}
+
+func TestIntegration_DLQ(t *testing.T) {
+	client := setupRedis(t)
+	defer client.Close()
+
+	streamName := "test:integration:dlq"
+	dlqStreamName := streamName + ":dlq"
+	defer cleanupRedis(t, client, streamName)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// Create adapter with DLQ enabled
+	config := DefaultStreamConfig(streamName, "test-group", "test-consumer")
+	config.MaxRetries = 2 // Low max retries for faster test
+	config.DLQEnabled = true
+	config.RetryTimeout = 1 * time.Second
+	config.ClaimMinIdleTime = 500 * time.Millisecond
+
+	adapter, err := NewStreamAdapter(client, config)
+	require.NoError(t, err)
+	defer adapter.Close()
+
+	// Subscribe
+	eventChan, err := adapter.Subscribe(ctx)
+	require.NoError(t, err)
+
+	// Publish event
+	event := events.NewEvent("test.v1", map[string]interface{}{"test": "dlq"})
+	err = adapter.Publish(ctx, event)
+	require.NoError(t, err)
+
+	// Receive and NACK multiple times to exceed max retries
+	for i := 0; i < config.MaxRetries+1; i++ {
+		select {
+		case received := <-eventChan:
+			t.Logf("Attempt %d: Received event, NACKing", i+1)
+			err = received.Nack(ctx)
+			assert.NoError(t, err)
+
+			// Wait a bit for retry mechanism
+			if i < config.MaxRetries {
+				time.Sleep(2 * time.Second)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("Timeout waiting for event attempt %d", i+1)
+		}
+	}
+
+	// Give time for DLQ move to complete
+	time.Sleep(1 * time.Second)
+
+	// Check DLQ stream
+	dlqMessages, err := client.XRange(ctx, dlqStreamName, "-", "+").Result()
+	require.NoError(t, err)
+	assert.GreaterOrEqual(t, len(dlqMessages), 1, "Should have at least 1 message in DLQ")
+
+	if len(dlqMessages) > 0 {
+		t.Logf("DLQ message: %+v", dlqMessages[0].Values)
+		assert.Contains(t, dlqMessages[0].Values, "event")
+		assert.Contains(t, dlqMessages[0].Values, "original_stream")
+	}
+
+	// Original stream should have no pending messages
+	pending, err := client.XPending(ctx, streamName, config.ConsumerGroup).Result()
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), pending.Count, "Should have 0 pending messages (moved to DLQ)")
 }
