@@ -4,18 +4,31 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
+
+	"github.com/endor42/common-go/contracts/events/metrics"
 )
 
 // Router routes events to subscribers based on pattern matching.
 type Router struct {
 	mu          sync.RWMutex
 	subscribers []Subscriber
+	metrics     *metrics.EventMetrics
 }
 
 // NewRouter creates a new router.
 func NewRouter() *Router {
 	return &Router{
 		subscribers: make([]Subscriber, 0),
+		metrics:     metrics.Default(),
+	}
+}
+
+// NewRouterWithMetrics creates a new router with custom metrics.
+func NewRouterWithMetrics(m *metrics.EventMetrics) *Router {
+	return &Router{
+		subscribers: make([]Subscriber, 0),
+		metrics:     m,
 	}
 }
 
@@ -38,6 +51,11 @@ func (r *Router) Route(event *Event) error {
 		return ErrNilEvent
 	}
 
+	// Record received event
+	if r.metrics != nil {
+		r.metrics.ReceivedTotal.WithLabelValues(event.Name).Inc()
+	}
+
 	r.mu.RLock()
 	subscribers := r.subscribers
 	r.mu.RUnlock()
@@ -50,7 +68,33 @@ func (r *Router) Route(event *Event) error {
 		patterns := subscriber.GetSubscribedEvents()
 		if r.matchesAny(event.Name, patterns) {
 			matchCount++
-			if err := subscriber.Handle(event); err != nil {
+
+			// Measure processing time
+			start := time.Now()
+			err := subscriber.Handle(event)
+			duration := time.Since(start)
+
+			// Record metrics
+			if r.metrics != nil {
+				subscriberName := metrics.GetSubscriberName(subscriber)
+				if err != nil {
+					r.metrics.FailedTotal.WithLabelValues(
+						event.Name,
+						subscriberName,
+						metrics.ClassifyError(err),
+					).Inc()
+					lastErr = fmt.Errorf("subscriber %T failed: %w", subscriber, err)
+				} else {
+					r.metrics.ProcessedTotal.WithLabelValues(
+						event.Name,
+						subscriberName,
+					).Inc()
+				}
+				r.metrics.ProcessingDurationSeconds.WithLabelValues(
+					event.Name,
+					subscriberName,
+				).Observe(duration.Seconds())
+			} else if err != nil {
 				lastErr = fmt.Errorf("subscriber %T failed: %w", subscriber, err)
 			}
 		}

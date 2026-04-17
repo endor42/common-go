@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/endor42/common-go/contracts/events"
+	"github.com/endor42/common-go/contracts/events/metrics"
 	goredis "github.com/redis/go-redis/v9"
 )
 
@@ -29,8 +30,9 @@ import (
 //
 // Use case: Production deployments (single region/datacenter)
 type StreamAdapter struct {
-	client *goredis.Client
-	config StreamConfig
+	client  *goredis.Client
+	config  StreamConfig
+	metrics *metrics.EventMetrics
 
 	mu     sync.RWMutex
 	closed bool
@@ -64,9 +66,36 @@ func NewStreamAdapter(client *goredis.Client, config StreamConfig) (*StreamAdapt
 	}
 
 	adapter := &StreamAdapter{
-		client: client,
-		config: config,
-		closed: false,
+		client:  client,
+		config:  config,
+		metrics: metrics.Default(),
+		closed:  false,
+	}
+
+	// Create consumer group if it doesn't exist
+	if err := adapter.ensureConsumerGroup(context.Background()); err != nil {
+		return nil, fmt.Errorf("failed to ensure consumer group: %w", err)
+	}
+
+	return adapter, nil
+}
+
+// NewStreamAdapterWithMetrics creates a new Redis Stream adapter with custom metrics.
+func NewStreamAdapterWithMetrics(client *goredis.Client, config StreamConfig, m *metrics.EventMetrics) (*StreamAdapter, error) {
+	if client == nil {
+		return nil, fmt.Errorf("redis client cannot be nil")
+	}
+
+	// Validate and set defaults
+	if err := config.Validate(); err != nil {
+		return nil, fmt.Errorf("invalid config: %w", err)
+	}
+
+	adapter := &StreamAdapter{
+		client:  client,
+		config:  config,
+		metrics: m,
+		closed:  false,
 	}
 
 	// Create consumer group if it doesn't exist
@@ -359,6 +388,9 @@ func (a *StreamAdapter) claimPendingMessages(ctx context.Context, eventChan chan
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			// Update pending/DLQ metrics
+			a.updatePendingMetrics(ctx)
+
 			// Get pending messages
 			pending, err := a.client.XPendingExt(ctx, &goredis.XPendingExtArgs{
 				Stream: a.config.StreamName,
@@ -403,6 +435,11 @@ func (a *StreamAdapter) claimPendingMessages(ctx context.Context, eventChan chan
 					}
 					retryCount++
 
+					// Record retry metric
+					if a.metrics != nil {
+						a.metrics.RedisStreamRetryTotal.WithLabelValues(a.config.StreamName).Inc()
+					}
+
 					// Update retry count in the message
 					message.Values["retry_count"] = fmt.Sprintf("%d", retryCount)
 
@@ -422,6 +459,27 @@ func (a *StreamAdapter) claimPendingMessages(ctx context.Context, eventChan chan
 					}
 				}
 			}
+		}
+	}
+}
+
+// updatePendingMetrics updates the pending messages gauge.
+func (a *StreamAdapter) updatePendingMetrics(ctx context.Context) {
+	if a.metrics == nil {
+		return
+	}
+
+	// Get pending count
+	pending, err := a.client.XPending(ctx, a.config.StreamName, a.config.ConsumerGroup).Result()
+	if err == nil {
+		a.metrics.RedisStreamPendingMessages.WithLabelValues(a.config.StreamName).Set(float64(pending.Count))
+	}
+
+	// Get DLQ count if enabled
+	if a.config.DLQEnabled {
+		dlqLen, err := a.client.XLen(ctx, a.config.DLQStreamName).Result()
+		if err == nil {
+			a.metrics.RedisStreamDLQMessages.WithLabelValues(a.config.StreamName).Set(float64(dlqLen))
 		}
 	}
 }
@@ -450,6 +508,11 @@ func (a *StreamAdapter) moveToDLQ(ctx context.Context, messageID string) error {
 
 	if err != nil {
 		return fmt.Errorf("failed to add to DLQ: %w", err)
+	}
+
+	// Record DLQ metric
+	if a.metrics != nil {
+		a.metrics.RedisStreamDLQMovedTotal.WithLabelValues(a.config.StreamName).Inc()
 	}
 
 	return nil

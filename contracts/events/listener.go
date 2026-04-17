@@ -4,6 +4,9 @@ import (
 	"context"
 	"fmt"
 	"sync"
+
+	"github.com/endor42/common-go/contracts/events/metrics"
+	"github.com/google/uuid"
 )
 
 // Listener listens for events from an adapter and routes them to subscribers.
@@ -14,6 +17,8 @@ type Listener struct {
 	router      *Router
 	workerCount int
 	eventChan   chan *Event
+	metrics     *metrics.EventMetrics
+	listenerID  string // Unique ID for this listener instance
 }
 
 // NewListener creates a new event listener with a worker pool.
@@ -30,11 +35,34 @@ func NewListener(adapter Adapter, workerCount int) *Listener {
 		workerCount = 10 // Default
 	}
 
+	m := metrics.Default()
+	router := NewRouterWithMetrics(m)
+
 	return &Listener{
 		adapter:     adapter,
-		router:      NewRouter(),
+		router:      router,
 		workerCount: workerCount,
 		eventChan:   make(chan *Event, workerCount*2), // Buffered channel
+		metrics:     m,
+		listenerID:  uuid.NewString(),
+	}
+}
+
+// NewListenerWithMetrics creates a new event listener with custom metrics.
+func NewListenerWithMetrics(adapter Adapter, workerCount int, m *metrics.EventMetrics) *Listener {
+	if workerCount <= 0 {
+		workerCount = 10 // Default
+	}
+
+	router := NewRouterWithMetrics(m)
+
+	return &Listener{
+		adapter:     adapter,
+		router:      router,
+		workerCount: workerCount,
+		eventChan:   make(chan *Event, workerCount*2),
+		metrics:     m,
+		listenerID:  uuid.NewString(),
 	}
 }
 
@@ -48,10 +76,10 @@ func (l *Listener) RegisterSubscriber(subscriber Subscriber) error {
 // This method blocks until the context is cancelled or an error occurs.
 //
 // The listener:
-//   1. Subscribes to the adapter
-//   2. Starts worker pool
-//   3. Feeds events from adapter to workers
-//   4. Workers route events to matching subscribers
+//  1. Subscribes to the adapter
+//  2. Starts worker pool
+//  3. Feeds events from adapter to workers
+//  4. Workers route events to matching subscribers
 //
 // Graceful shutdown:
 //   - Cancel the context to stop listening
@@ -60,6 +88,13 @@ func (l *Listener) RegisterSubscriber(subscriber Subscriber) error {
 func (l *Listener) Listen(ctx context.Context) error {
 	if l.adapter == nil {
 		return ErrNilAdapter
+	}
+
+	// Set initial worker count metric
+	if l.metrics != nil {
+		l.metrics.ListenerWorkersActive.WithLabelValues(l.listenerID).Set(float64(l.workerCount))
+		// Set to 0 when done
+		defer l.metrics.ListenerWorkersActive.WithLabelValues(l.listenerID).Set(0)
 	}
 
 	// Subscribe to adapter
@@ -76,30 +111,39 @@ func (l *Listener) Listen(ctx context.Context) error {
 	}
 
 	// Feed events to workers
-	go func() {
-		defer close(l.eventChan)
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case event, ok := <-adapterEvents:
-				if !ok {
-					// Adapter channel closed
-					return
-				}
-				select {
-				case l.eventChan <- event:
-					// Event queued for processing
-				case <-ctx.Done():
-					return
-				}
-			}
-		}
-	}()
+	go l.feedEvents(ctx, adapterEvents)
 
 	// Wait for workers to finish
 	wg.Wait()
 	return ctx.Err()
+}
+
+// feedEvents feeds events from adapter to workers and tracks queue depth.
+func (l *Listener) feedEvents(ctx context.Context, adapterEvents <-chan *Event) {
+	defer close(l.eventChan)
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case event, ok := <-adapterEvents:
+			if !ok {
+				// Adapter channel closed
+				return
+			}
+
+			select {
+			case l.eventChan <- event:
+				// Event queued for processing
+				// Update queue depth metric
+				if l.metrics != nil {
+					l.metrics.ListenerQueueDepth.WithLabelValues(l.listenerID).Set(float64(len(l.eventChan)))
+				}
+			case <-ctx.Done():
+				return
+			}
+		}
+	}
 }
 
 // worker processes events from the event channel.
@@ -116,7 +160,13 @@ func (l *Listener) worker(ctx context.Context, wg *sync.WaitGroup, workerID int)
 				return
 			}
 
+			// Update queue depth after dequeuing
+			if l.metrics != nil {
+				l.metrics.ListenerQueueDepth.WithLabelValues(l.listenerID).Set(float64(len(l.eventChan)))
+			}
+
 			// Route event to matching subscribers
+			// (Routing metrics are tracked in router.Route())
 			if err := l.router.Route(event); err != nil {
 				// Error already logged in router
 				// Don't ACK the event (adapter will retry if supported)
