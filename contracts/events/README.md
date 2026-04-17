@@ -167,11 +167,41 @@ adapter, err := redis.NewStreamAdapter(client, config)
 
 **Use case:** Production (single region/datacenter)
 
-### PubSubAdapter (Coming Soon - Phase 5)
+### PubSubAdapter (Production - Global)
 
-- Google Cloud Pub/Sub
-- Multi-region support
+```go
+import (
+    "cloud.google.com/go/pubsub"
+    "github.com/endor42/common-go/contracts/events/adapters/pubsub"
+)
+
+// Create adapter with default config
+config := pubsub.DefaultPubSubConfig(
+    "my-project",      // GCP Project ID
+    "events",          // Topic ID
+    "events-listener", // Subscription ID
+)
+adapter, err := pubsub.NewPubSubAdapter(ctx, config)
+```
+
+**Features:**
+- Google Cloud Pub/Sub integration
+- Multi-region, global distribution
 - At-least-once delivery
+- Message ordering (optional)
+- Dead letter topics
+- Fully managed infrastructure
+
+**Configuration:**
+- `ProjectID` - GCP project ID
+- `TopicID` - Pub/Sub topic name
+- `SubscriptionID` - Subscription name
+- `MaxOutstandingMessages` - Flow control (default: 1000)
+- `NumGoroutines` - Concurrent processing (default: 10)
+- `EnableOrdering` - Message ordering (default: false)
+- `DeadLetterTopicID` - DLT for failed messages
+
+**Use case:** Production (global/multi-region, managed infrastructure)
 
 ## Running Tests
 
@@ -189,14 +219,14 @@ See the `docs/` directory for:
 
 ## Status
 
-**Version:** 1.1.0 (Phase 2 Complete)
-**Tests:** 78 passing
-**Coverage:** Core + MemoryAdapter + RedisStreamAdapter
+**Version:** 1.2.0 (Phase 5 Complete)
+**Tests:** 114 passing
+**Coverage:** Core + All Adapters
 
 **Adapters:**
 - ✅ MemoryAdapter (testing/dev)
-- ✅ RedisStreamAdapter (production)
-- ⏳ PubSubAdapter (planned)
+- ✅ RedisStreamAdapter (production - single region)
+- ✅ PubSubAdapter (production - multi-region)
 
 ## License
 
