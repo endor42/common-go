@@ -4,6 +4,9 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"time"
+
+	"github.com/endor42/common-go/contracts/events/metrics"
 )
 
 // Dispatcher dispatches events to registered adapters.
@@ -13,12 +16,22 @@ import (
 type Dispatcher struct {
 	mu       sync.RWMutex
 	adapters []Adapter
+	metrics  *metrics.EventMetrics
 }
 
 // NewDispatcher creates a new event dispatcher.
 func NewDispatcher() *Dispatcher {
 	return &Dispatcher{
 		adapters: make([]Adapter, 0),
+		metrics:  metrics.Default(),
+	}
+}
+
+// NewDispatcherWithMetrics creates a new event dispatcher with custom metrics.
+func NewDispatcherWithMetrics(m *metrics.EventMetrics) *Dispatcher {
+	return &Dispatcher{
+		adapters: make([]Adapter, 0),
+		metrics:  m,
 	}
 }
 
@@ -64,7 +77,34 @@ func (d *Dispatcher) Dispatch(ctx context.Context, event *Event) error {
 	successCount := 0
 
 	for _, adapter := range adapters {
-		if err := adapter.Publish(ctx, event); err != nil {
+		// Start timer for this adapter
+		start := time.Now()
+
+		err := adapter.Publish(ctx, event)
+		duration := time.Since(start)
+
+		// Record metrics
+		if d.metrics != nil {
+			adapterName := metrics.FormatAdapterName(adapter.Name())
+			if err != nil {
+				d.metrics.DispatchFailedTotal.WithLabelValues(
+					event.Name,
+					adapterName,
+					metrics.ClassifyError(err),
+				).Inc()
+			} else {
+				d.metrics.DispatchedTotal.WithLabelValues(
+					event.Name,
+					adapterName,
+				).Inc()
+			}
+			d.metrics.DispatchDurationSeconds.WithLabelValues(
+				event.Name,
+				adapterName,
+			).Observe(duration.Seconds())
+		}
+
+		if err != nil {
 			lastErr = fmt.Errorf("adapter %s failed: %w", adapter.Name(), err)
 			// Continue to next adapter
 			continue
