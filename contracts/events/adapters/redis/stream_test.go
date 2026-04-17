@@ -1,0 +1,163 @@
+package redis
+
+import (
+	"testing"
+
+	"github.com/endor42/common-go/contracts/events"
+	goredis "github.com/redis/go-redis/v9"
+	"github.com/stretchr/testify/assert"
+)
+
+func TestNewStreamAdapter_NilClient(t *testing.T) {
+	config := DefaultStreamConfig("events", "group", "consumer")
+
+	adapter, err := NewStreamAdapter(nil, config)
+
+	assert.Error(t, err)
+	assert.Nil(t, adapter)
+	assert.Contains(t, err.Error(), "redis client cannot be nil")
+}
+
+func TestNewStreamAdapter_InvalidConfig(t *testing.T) {
+	client := goredis.NewClient(&goredis.Options{
+		Addr: "localhost:6379",
+	})
+	defer client.Close()
+
+	config := StreamConfig{
+		// Missing required fields
+		StreamName: "events",
+		// ConsumerGroup missing
+		// ConsumerName missing
+	}
+
+	adapter, err := NewStreamAdapter(client, config)
+
+	assert.Error(t, err)
+	assert.Nil(t, adapter)
+	assert.Contains(t, err.Error(), "invalid config")
+}
+
+func TestStreamAdapter_Name(t *testing.T) {
+	// We can test Name() without a real Redis connection
+	adapter := &StreamAdapter{}
+
+	assert.Equal(t, "redis_stream", adapter.Name())
+}
+
+func TestStreamAdapter_Close_Idempotent(t *testing.T) {
+	adapter := &StreamAdapter{
+		closed: false,
+	}
+
+	// First close
+	err := adapter.Close()
+	assert.NoError(t, err)
+	assert.True(t, adapter.closed)
+
+	// Second close (idempotent)
+	err = adapter.Close()
+	assert.NoError(t, err)
+	assert.True(t, adapter.closed)
+}
+
+func TestStreamAdapter_isClosed(t *testing.T) {
+	adapter := &StreamAdapter{
+		closed: false,
+	}
+
+	assert.False(t, adapter.isClosed())
+
+	adapter.Close()
+
+	assert.True(t, adapter.isClosed())
+}
+
+func TestStreamAdapter_serializeEvent(t *testing.T) {
+	adapter := &StreamAdapter{}
+
+	event := events.NewEvent("user.created.v1", map[string]interface{}{
+		"user_id": "usr_123",
+		"email":   "test@example.com",
+	})
+
+	data, err := adapter.serializeEvent(event)
+
+	assert.NoError(t, err)
+	assert.NotEmpty(t, data)
+	assert.Contains(t, data, "user.created.v1")
+	assert.Contains(t, data, "usr_123")
+}
+
+func TestStreamAdapter_deserializeEvent(t *testing.T) {
+	adapter := &StreamAdapter{}
+
+	originalEvent := events.NewEvent("user.created.v1", map[string]interface{}{
+		"user_id": "usr_123",
+		"email":   "test@example.com",
+	})
+
+	// Serialize
+	data, err := adapter.serializeEvent(originalEvent)
+	assert.NoError(t, err)
+
+	// Deserialize
+	deserializedEvent, err := adapter.deserializeEvent(data)
+	assert.NoError(t, err)
+	assert.Equal(t, originalEvent.ID, deserializedEvent.ID)
+	assert.Equal(t, originalEvent.Name, deserializedEvent.Name)
+
+	// Check payload
+	payload := deserializedEvent.Payload.(map[string]interface{})
+	assert.Equal(t, "usr_123", payload["user_id"])
+	assert.Equal(t, "test@example.com", payload["email"])
+}
+
+func TestStreamAdapter_deserializeEvent_InvalidJSON(t *testing.T) {
+	adapter := &StreamAdapter{}
+
+	_, err := adapter.deserializeEvent("invalid json{")
+
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to unmarshal")
+}
+
+func TestStreamAdapter_SerializeDeserialize_Roundtrip(t *testing.T) {
+	adapter := &StreamAdapter{}
+
+	originalEvent := events.NewEvent("org.updated.v2", map[string]interface{}{
+		"org_id": "org_456",
+		"name":   "ACME Corp",
+		"settings": map[string]interface{}{
+			"feature_x": true,
+			"feature_y": false,
+		},
+	}).WithCorrelationID("cor_123").
+		WithSource("iam.organisations.handler").
+		WithCausationID("evt_parent_789")
+
+	// Serialize
+	data, err := adapter.serializeEvent(originalEvent)
+	assert.NoError(t, err)
+
+	// Deserialize
+	deserializedEvent, err := adapter.deserializeEvent(data)
+	assert.NoError(t, err)
+
+	// Check all fields
+	assert.Equal(t, originalEvent.ID, deserializedEvent.ID)
+	assert.Equal(t, originalEvent.Name, deserializedEvent.Name)
+	assert.Equal(t, originalEvent.Metadata.CorrelationID, deserializedEvent.Metadata.CorrelationID)
+	assert.Equal(t, originalEvent.Metadata.Source, deserializedEvent.Metadata.Source)
+	assert.Equal(t, originalEvent.Metadata.CausationID, deserializedEvent.Metadata.CausationID)
+	assert.Equal(t, originalEvent.Metadata.Version, deserializedEvent.Metadata.Version)
+
+	// Check nested payload
+	payload := deserializedEvent.Payload.(map[string]interface{})
+	assert.Equal(t, "org_456", payload["org_id"])
+	assert.Equal(t, "ACME Corp", payload["name"])
+
+	settings := payload["settings"].(map[string]interface{})
+	assert.Equal(t, true, settings["feature_x"])
+	assert.Equal(t, false, settings["feature_y"])
+}
