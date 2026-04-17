@@ -1,6 +1,7 @@
 package redis
 
 import (
+	"context"
 	"testing"
 
 	"github.com/endor42/common-go/contracts/events"
@@ -160,4 +161,128 @@ func TestStreamAdapter_SerializeDeserialize_Roundtrip(t *testing.T) {
 	settings := payload["settings"].(map[string]interface{})
 	assert.Equal(t, true, settings["feature_x"])
 	assert.Equal(t, false, settings["feature_y"])
+}
+
+func TestStreamAdapter_Publish_ClosedAdapter(t *testing.T) {
+	adapter := &StreamAdapter{
+		closed: true,
+	}
+
+	event := events.NewEvent("test.v1", nil)
+	err := adapter.Publish(context.Background(), event)
+
+	assert.ErrorIs(t, err, events.ErrAdapterClosed)
+}
+
+func TestStreamAdapter_Publish_NilEvent(t *testing.T) {
+	adapter := &StreamAdapter{
+		closed: false,
+	}
+
+	err := adapter.Publish(context.Background(), nil)
+
+	assert.ErrorIs(t, err, events.ErrNilEvent)
+}
+
+func TestStreamAdapter_Subscribe_ClosedAdapter(t *testing.T) {
+	adapter := &StreamAdapter{
+		closed: true,
+	}
+
+	eventChan, err := adapter.Subscribe(context.Background())
+
+	assert.ErrorIs(t, err, events.ErrAdapterClosed)
+	assert.Nil(t, eventChan)
+}
+
+func TestStreamAdapter_processMessage_InvalidFormat(t *testing.T) {
+	adapter := &StreamAdapter{}
+
+	// Message without "event" field
+	message := goredis.XMessage{
+		ID: "123-0",
+		Values: map[string]interface{}{
+			"other": "data",
+		},
+	}
+
+	event, err := adapter.processMessage(context.Background(), message)
+
+	assert.Error(t, err)
+	assert.Nil(t, event)
+	assert.Contains(t, err.Error(), "invalid message format")
+}
+
+func TestStreamAdapter_processMessage_InvalidJSON(t *testing.T) {
+	adapter := &StreamAdapter{}
+
+	message := goredis.XMessage{
+		ID: "123-0",
+		Values: map[string]interface{}{
+			"event": "invalid json{",
+		},
+	}
+
+	event, err := adapter.processMessage(context.Background(), message)
+
+	assert.Error(t, err)
+	assert.Nil(t, event)
+	assert.Contains(t, err.Error(), "deserialization failed")
+}
+
+func TestStreamAdapter_processMessage_Success(t *testing.T) {
+	adapter := &StreamAdapter{
+		config: DefaultStreamConfig("events", "group", "consumer"),
+		client: goredis.NewClient(&goredis.Options{
+			Addr: "localhost:6379",
+		}),
+	}
+
+	originalEvent := events.NewEvent("user.created.v1", map[string]interface{}{
+		"user_id": "usr_123",
+	})
+
+	// Serialize event
+	data, err := adapter.serializeEvent(originalEvent)
+	assert.NoError(t, err)
+
+	// Create Redis message
+	message := goredis.XMessage{
+		ID: "123-0",
+		Values: map[string]interface{}{
+			"event": data,
+		},
+	}
+
+	// Process message
+	event, err := adapter.processMessage(context.Background(), message)
+
+	assert.NoError(t, err)
+	assert.NotNil(t, event)
+	assert.Equal(t, originalEvent.Name, event.Name)
+	assert.Equal(t, originalEvent.ID, event.ID)
+
+	// ACK/NACK functions should be set
+	// They won't actually work without real Redis, but they should not panic
+	err = event.Nack(context.Background())
+	assert.NoError(t, err) // NACK is a no-op
+}
+
+func TestStreamAdapter_ackMessage_ClosedAdapter(t *testing.T) {
+	adapter := &StreamAdapter{
+		closed: true,
+	}
+
+	err := adapter.ackMessage(context.Background(), "123-0")
+
+	assert.ErrorIs(t, err, events.ErrAdapterClosed)
+}
+
+func TestStreamAdapter_nackMessage(t *testing.T) {
+	adapter := &StreamAdapter{}
+
+	// NACK is a no-op (doesn't call XACK)
+	err := adapter.nackMessage(context.Background(), "123-0")
+
+	assert.NoError(t, err)
 }
