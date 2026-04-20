@@ -20,6 +20,7 @@ import (
 //   - Automatic retries
 //   - Dead letter topics
 //   - Message ordering (optional)
+//   - Dynamic topic routing
 //
 // Characteristics:
 //   - Persistent (events survive restarts)
@@ -27,11 +28,12 @@ import (
 //   - Automatic retries (Pub/Sub managed)
 //   - Multi-region support
 //   - Scalable (fully managed)
+//   - Flexible topic routing
 //
 // Use case: Production deployments (global/multi-region)
 type PubSubAdapter struct {
 	client       *pubsub.Client
-	topic        *pubsub.Topic
+	topics       map[string]*pubsub.Topic // Topic cache (topic name → topic)
 	subscription *pubsub.Subscription
 	config       PubSubConfig
 	metrics      *metrics.EventMetrics
@@ -68,30 +70,11 @@ func NewPubSubAdapter(ctx context.Context, config PubSubConfig) (*PubSubAdapter,
 		return nil, fmt.Errorf("failed to create pubsub client: %w", err)
 	}
 
-	// Get topic
-	topic := client.Topic(config.TopicID)
-
-	// Check if topic exists
-	exists, err := topic.Exists(ctx)
-	if err != nil {
-		client.Close()
-		return nil, fmt.Errorf("failed to check topic existence: %w", err)
-	}
-	if !exists {
-		client.Close()
-		return nil, fmt.Errorf("topic %s does not exist", config.TopicID)
-	}
-
-	// Enable ordering if configured
-	if config.EnableOrdering {
-		topic.EnableMessageOrdering = true
-	}
-
 	// Get subscription
 	subscription := client.Subscription(config.SubscriptionID)
 
 	// Check if subscription exists
-	exists, err = subscription.Exists(ctx)
+	exists, err := subscription.Exists(ctx)
 	if err != nil {
 		client.Close()
 		return nil, fmt.Errorf("failed to check subscription existence: %w", err)
@@ -110,7 +93,7 @@ func NewPubSubAdapter(ctx context.Context, config PubSubConfig) (*PubSubAdapter,
 
 	adapter := &PubSubAdapter{
 		client:       client,
-		topic:        topic,
+		topics:       make(map[string]*pubsub.Topic),
 		subscription: subscription,
 		config:       config,
 		metrics:      metrics.Default(),
@@ -159,9 +142,11 @@ func (a *PubSubAdapter) Close() error {
 		a.cancelFunc()
 	}
 
-	// Stop the topic if it exists
-	if a.topic != nil {
-		a.topic.Stop()
+	// Stop all topics
+	for _, topic := range a.topics {
+		if topic != nil {
+			topic.Stop()
+		}
 	}
 
 	// Close the client if it exists
@@ -172,11 +157,46 @@ func (a *PubSubAdapter) Close() error {
 	return nil
 }
 
-// Publish sends an event to the Pub/Sub topic.
+// getTopic gets or creates a topic reference.
+// Topics are cached to avoid repeated lookups.
+func (a *PubSubAdapter) getTopic(ctx context.Context, topicName string) (*pubsub.Topic, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	// Check cache
+	if topic, exists := a.topics[topicName]; exists {
+		return topic, nil
+	}
+
+	// Get topic from client
+	topic := a.client.Topic(topicName)
+
+	// Check if topic exists
+	exists, err := topic.Exists(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to check topic existence: %w", err)
+	}
+	if !exists {
+		return nil, fmt.Errorf("topic %s does not exist (must be pre-created)", topicName)
+	}
+
+	// Enable ordering if configured
+	if a.config.EnableOrdering {
+		topic.EnableMessageOrdering = true
+	}
+
+	// Cache the topic
+	a.topics[topicName] = topic
+
+	return topic, nil
+}
+
+// Publish sends an event to the appropriate Pub/Sub topic.
 //
 // This method:
+//   - Determines the topic using configured strategy
 //   - Serializes the event to JSON
-//   - Publishes to Pub/Sub topic
+//   - Publishes to the resolved Pub/Sub topic
 //   - Returns immediately (async publish with result)
 //
 // Thread-safe: This method can be called concurrently.
@@ -187,6 +207,15 @@ func (a *PubSubAdapter) Publish(ctx context.Context, event *events.Event) error 
 
 	if event == nil {
 		return events.ErrNilEvent
+	}
+
+	// Determine which topic to use
+	topicName := a.config.GetTopicForEvent(event.Name)
+
+	// Get or create topic reference
+	topic, err := a.getTopic(ctx, topicName)
+	if err != nil {
+		return fmt.Errorf("failed to get topic %s: %w", topicName, err)
 	}
 
 	// Serialize event
@@ -202,6 +231,7 @@ func (a *PubSubAdapter) Publish(ctx context.Context, event *events.Event) error 
 			"event_name":     event.Name,
 			"event_id":       event.ID,
 			"correlation_id": event.Metadata.CorrelationID,
+			"topic_name":     topicName,
 		},
 	}
 
@@ -211,12 +241,12 @@ func (a *PubSubAdapter) Publish(ctx context.Context, event *events.Event) error 
 	}
 
 	// Publish to topic
-	result := a.topic.Publish(ctx, msg)
+	result := topic.Publish(ctx, msg)
 
 	// Wait for result
 	_, err = result.Get(ctx)
 	if err != nil {
-		return fmt.Errorf("pubsub publish failed: %w", err)
+		return fmt.Errorf("pubsub publish to %s failed: %w", topicName, err)
 	}
 
 	return nil
