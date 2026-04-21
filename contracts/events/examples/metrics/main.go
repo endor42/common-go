@@ -12,7 +12,6 @@ import (
 
 	"github.com/endor42/common-go/contracts/events"
 	"github.com/endor42/common-go/contracts/events/adapters/memory"
-	"github.com/endor42/common-go/contracts/events/metrics"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 

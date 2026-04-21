@@ -19,12 +19,13 @@ jobs:
     - name: Set up Go
       uses: actions/setup-go@v4
       with:
-        go-version: '1.23'
+        go-version: '1.25'
 
     - name: Build
       run: go build -v ./...
 
     - name: Test
-      run: go test -v ./...
+      run: go test -v $(go list ./... | grep -v /examples)
       # Note: Integration tests are excluded by default (require -tags=integration)
       # Integration tests need Docker containers and are run separately
+      # Examples are excluded as they are main packages, not test packages
