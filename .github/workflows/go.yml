@@ -25,7 +25,7 @@ jobs:
       run: go build -v ./...
 
     - name: Test
-      run: go test -v $(go list ./... | grep -v /examples/)
+      run: go test -v $(go list ./... | grep -v /examples)
       # Note: Integration tests are excluded by default (require -tags=integration)
       # Integration tests need Docker containers and are run separately
       # Examples are excluded as they are main packages, not test packages
