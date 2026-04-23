@@ -31,38 +31,31 @@ func (c *Checker) AddVoter(v voter.VoterInterface) {
 		zap.Int("total_voters", len(c.Voters)))
 }
 
-// HasPermission checks if the user has the specified permission on the subject
-// It iterates through all voters and returns true if ANY voter grants permission
-// This implements an "affirmative" strategy where one positive vote is enough
-func (c *Checker) HasPermission(subject string, permission string, token user.TokenInterface) bool {
-	if token == nil {
-		c.Logger.Sugar().Debugw("Permission check failed: no token provided",
-			zap.String("subject", subject),
-			zap.String("permission", permission))
-		return false
-	}
-
+// HasPermission checks if the subject has the requested permission using all registered voters.
+// It iterates through all voters and returns true if ANY voter grants permission.
+// This implements an "affirmative" strategy where one positive vote is enough.
+func (c *Checker) HasPermission(ctx voter.AuthorizationContext) bool {
 	if len(c.Voters) == 0 {
 		c.Logger.Sugar().Warnw("No voters registered in checker",
-			zap.String("subject", subject),
-			zap.String("permission", permission))
+			zap.String("resource", ctx.Resource),
+			zap.String("action", ctx.Action))
 		return false
 	}
 
 	for _, v := range c.Voters {
-		if v.HasPermission(subject, permission, token) {
+		if v.HasPermission(ctx) {
 			c.Logger.Sugar().Debugw("Permission granted by voter",
-				zap.String("subject", subject),
-				zap.String("permission", permission),
-				zap.String("user", token.GetUser().GetUserIdentifier()))
+				zap.String("subject", ctx.Subject),
+				zap.String("resource", ctx.Resource),
+				zap.String("action", ctx.Action))
 			return true
 		}
 	}
 
 	c.Logger.Sugar().Debugw("Permission denied by all voters",
-		zap.String("subject", subject),
-		zap.String("permission", permission),
-		zap.String("user", token.GetUser().GetUserIdentifier()))
+		zap.String("subject", ctx.Subject),
+		zap.String("resource", ctx.Resource),
+		zap.String("action", ctx.Action))
 	return false
 }
 
@@ -93,19 +86,23 @@ func (c *Checker) DenyAccessUnlessGranted(ctx *gin.Context, subject string, perm
 		return false
 	}
 
-	// Get organisation from token for logging
-	organisation := ""
-	if token != nil {
-		organisation = token.GetOrganisation()
+	// Build AuthorizationContext from the authenticated token.
+	// Organisation is sourced from the token only — never from request params (T-04-01-01).
+	authCtx := voter.AuthorizationContext{
+		Subject:      token.GetUser().GetUserIdentifier(),
+		Resource:     subject,
+		Action:       permission,
+		Organisation: token.GetOrganisation(),
+		Attributes:   map[string]any{},
 	}
 
 	// Use Security Checker to check permission
-	hasPermission := c.HasPermission(subject, permission, token)
+	hasPermission := c.HasPermission(authCtx)
 
 	if !hasPermission {
 		c.Logger.Sugar().Warnw("Access denied - insufficient permissions",
-			zap.String("user", token.GetUser().GetUserIdentifier()),
-			zap.String("organisation", organisation),
+			zap.String("user", authCtx.Subject),
+			zap.String("organisation", authCtx.Organisation),
 			zap.String("subject", subject),
 			zap.String("permission", permission))
 
@@ -118,8 +115,8 @@ func (c *Checker) DenyAccessUnlessGranted(ctx *gin.Context, subject string, perm
 
 	// Log successful access
 	c.Logger.Sugar().Debugw("Access granted",
-		zap.String("user", token.GetUser().GetUserIdentifier()),
-		zap.String("organisation", organisation),
+		zap.String("user", authCtx.Subject),
+		zap.String("organisation", authCtx.Organisation),
 		zap.String("subject", subject),
 		zap.String("permission", permission))
 

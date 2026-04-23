@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/endor42/common-go/http/security/user"
+	"github.com/endor42/common-go/http/security/voter"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"go.uber.org/zap"
@@ -17,7 +18,7 @@ type MockVoter struct {
 	ShouldGrant bool
 }
 
-func (m *MockVoter) HasPermission(subject string, permission string, token user.TokenInterface) bool {
+func (m *MockVoter) HasPermission(ctx voter.AuthorizationContext) bool {
 	return m.ShouldGrant
 }
 
@@ -100,11 +101,12 @@ func TestAddVoter(t *testing.T) {
 	assert.Equal(t, 2, len(checker.Voters))
 }
 
-func TestHasPermission_NoToken(t *testing.T) {
+func TestHasPermission_NoVoters_EmptyContext(t *testing.T) {
 	logger := zap.NewNop()
 	checker := NewChecker(logger)
 
-	result := checker.HasPermission("document", "read", nil)
+	// No voters registered → always false regardless of context
+	result := checker.HasPermission(voter.AuthorizationContext{Resource: "document", Action: "read"})
 	assert.False(t, result)
 }
 
@@ -112,10 +114,7 @@ func TestHasPermission_NoVoters(t *testing.T) {
 	logger := zap.NewNop()
 	checker := NewChecker(logger)
 
-	mockUser := &MockUser{Identifier: "testuser"}
-	mockToken := &MockToken{User: mockUser}
-
-	result := checker.HasPermission("document", "read", mockToken)
+	result := checker.HasPermission(voter.AuthorizationContext{Subject: "testuser", Resource: "document", Action: "read"})
 	assert.False(t, result)
 }
 
@@ -126,10 +125,7 @@ func TestHasPermission_VoterGrantsPermission(t *testing.T) {
 	voter1 := &MockVoter{ShouldGrant: true}
 	checker.AddVoter(voter1)
 
-	mockUser := &MockUser{Identifier: "testuser"}
-	mockToken := &MockToken{User: mockUser}
-
-	result := checker.HasPermission("document", "read", mockToken)
+	result := checker.HasPermission(voter.AuthorizationContext{Subject: "testuser", Resource: "document", Action: "read"})
 	assert.True(t, result)
 }
 
@@ -140,10 +136,7 @@ func TestHasPermission_VoterDeniesPermission(t *testing.T) {
 	voter1 := &MockVoter{ShouldGrant: false}
 	checker.AddVoter(voter1)
 
-	mockUser := &MockUser{Identifier: "testuser"}
-	mockToken := &MockToken{User: mockUser}
-
-	result := checker.HasPermission("document", "read", mockToken)
+	result := checker.HasPermission(voter.AuthorizationContext{Subject: "testuser", Resource: "document", Action: "read"})
 	assert.False(t, result)
 }
 
@@ -160,11 +153,8 @@ func TestHasPermission_MultipleVoters_OneGrants(t *testing.T) {
 	checker.AddVoter(voter2)
 	checker.AddVoter(voter3)
 
-	mockUser := &MockUser{Identifier: "testuser"}
-	mockToken := &MockToken{User: mockUser}
-
 	// Should return true because voter2 grants permission (affirmative strategy)
-	result := checker.HasPermission("document", "read", mockToken)
+	result := checker.HasPermission(voter.AuthorizationContext{Subject: "testuser", Resource: "document", Action: "read"})
 	assert.True(t, result)
 }
 
@@ -181,11 +171,8 @@ func TestHasPermission_MultipleVoters_AllDeny(t *testing.T) {
 	checker.AddVoter(voter2)
 	checker.AddVoter(voter3)
 
-	mockUser := &MockUser{Identifier: "testuser"}
-	mockToken := &MockToken{User: mockUser}
-
 	// Should return false because all voters deny permission
-	result := checker.HasPermission("document", "read", mockToken)
+	result := checker.HasPermission(voter.AuthorizationContext{Subject: "testuser", Resource: "document", Action: "read"})
 	assert.False(t, result)
 }
 
