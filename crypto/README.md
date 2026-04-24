@@ -2,6 +2,105 @@
 
 Cryptographic utilities for the common-go library.
 
+## Hash Generation
+
+This package provides cryptographically secure random hash/token generation using Go's `crypto/rand` package.
+
+> ⚠️ All functions use `crypto/rand` (not `math/rand`), making them suitable for generating tokens, passwords, session IDs, and other security-sensitive strings.
+
+### Character Sets
+
+| Constant | Characters | Size |
+|----------|-----------|------|
+| `base36` | `a-z`, `0-9` | 36 chars |
+| `base62` | `a-z`, `A-Z`, `0-9` | 62 chars |
+| `base64Extra` | base62 + `-_` | 64 chars |
+| `baseSpecialChars` | base62 + `-_` + `!?@$#%^&*()+=` | 77 chars |
+
+### Functions
+
+```go
+// base62 — lowercase, uppercase, digits
+hash, err := crypto.GenerateHash(32)
+hash      := crypto.MustGenerateHash(32)
+
+// base36 — lowercase and digits only
+hash, err := crypto.GenerateHash36(32)
+hash      := crypto.MustGenerateHash36(32)
+
+// base64-like — base62 plus "-" and "_"
+hash, err := crypto.GenerateHash64(32)
+hash      := crypto.MustGenerateHash64(32)
+
+// extended — base62 plus "-_" and special characters
+hash, err := crypto.GenerateHashSpecial(32)
+hash      := crypto.MustGenerateHashSpecial(32)
+
+// Convenience helpers (base62, fixed lengths)
+hash, err := crypto.Hash16()
+hash, err := crypto.Hash32()
+hash      := crypto.MustHash16()
+hash      := crypto.MustHash32()
+```
+
+### Usage
+
+```go
+import "github.com/endor42/common-go/crypto"
+
+// Generate a 32-character session token
+token, err := crypto.GenerateHash(32)
+if err != nil {
+    return fmt.Errorf("failed to generate token: %w", err)
+}
+
+// Generate a URL-safe token (base64-like charset)
+urlToken, err := crypto.GenerateHash64(24)
+if err != nil {
+    return fmt.Errorf("failed to generate URL token: %w", err)
+}
+
+// Generate a strong password with special characters
+password, err := crypto.GenerateHashSpecial(16)
+if err != nil {
+    return fmt.Errorf("failed to generate password: %w", err)
+}
+
+// Use Must* variants when failure is unrecoverable (e.g. app startup)
+sessionID := crypto.MustHash32()
+```
+
+### When to Use Each Function
+
+| Use Case | Recommended Function |
+|----------|----------------------|
+| Session tokens, API keys | `GenerateHash(n)` or `MustGenerateHash(n)` |
+| Case-insensitive tokens | `GenerateHash36(n)` |
+| URL-safe tokens | `GenerateHash64(n)` |
+| Passwords with special chars | `GenerateHashSpecial(n)` |
+| Quick 16-char token | `Hash16()` / `MustHash16()` |
+| Quick 32-char token | `Hash32()` / `MustHash32()` |
+
+### Error Handling
+
+Functions return `(string, error)`. The error only occurs if the operating system's random source fails (extremely rare). `Must*` variants panic in that case:
+
+```go
+// Graceful error handling
+hash, err := crypto.GenerateHash(32)
+if err != nil {
+    log.Error("random source failed", zap.Error(err))
+    return err
+}
+
+// Panic on failure (suitable for initialization code)
+hash := crypto.MustGenerateHash(32)
+```
+
+### Thread Safety
+
+All hash generation functions are safe for concurrent use from multiple goroutines. The `crypto/rand` package used internally is safe for concurrent access.
+
 ## UUID v7 Generation
 
 This package provides UUID v7 (time-ordered UUID) generation according to the [IETF draft specification](https://datatracker.ietf.org/doc/html/draft-peabody-dispatch-new-uuid-format).
