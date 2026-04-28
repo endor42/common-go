@@ -100,9 +100,37 @@ func (a *JWTAuthenticator) GetUser(credentials string, _ user.UserProviderInterf
 // CheckCredentials always returns true — validation was performed in GetUser.
 func (a *JWTAuthenticator) CheckCredentials(_ string, _ user.UserInterface) bool { return true }
 
-// OnAuthenticationSuccess is a no-op for the JWT authenticator.
-// Downstream handlers access the user via the gin context set by the security checker.
-func (a *JWTAuthenticator) OnAuthenticationSuccess(c *gin.Context, token user.TokenInterface) {}
+// jwtAuthToken implements user.TokenInterface for JWT-authenticated requests.
+// It carries the authenticated user plus the organisation extracted from the JWT claims.
+type jwtAuthToken struct {
+	u            user.UserInterface
+	credentials  string
+	organisation string
+}
+
+func (t *jwtAuthToken) GetUser() user.UserInterface { return t.u }
+func (t *jwtAuthToken) GetCredentials() string      { return t.credentials }
+func (t *jwtAuthToken) GetOrganisation() string     { return t.organisation }
+
+// OnAuthenticationSuccess stores the authenticated user and a fully-populated token
+// (including organisation from the JWT org_id claim) in the gin context so that
+// downstream security checkers and handlers can access them via c.Get("auth_token")
+// and c.Get("user").
+func (a *JWTAuthenticator) OnAuthenticationSuccess(c *gin.Context, token user.TokenInterface) {
+	var organisation string
+	if jwtUser, ok := token.GetUser().(*JWTUser); ok {
+		organisation = jwtUser.GetOrganisationID()
+	}
+
+	enriched := &jwtAuthToken{
+		u:            token.GetUser(),
+		credentials:  token.GetCredentials(),
+		organisation: organisation,
+	}
+
+	c.Set("auth_token", enriched)
+	c.Set("user", token.GetUser())
+}
 
 // OnAuthenticationFailure responds with 401 Unauthorized when JWT validation fails.
 func (a *JWTAuthenticator) OnAuthenticationFailure(c *gin.Context) {

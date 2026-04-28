@@ -43,8 +43,10 @@ func (t *AuthenticationToken) GetOrganisation() string {
 	return t.Organisation
 }
 
-// Supports checks if the request contains a Bearer token in the Authorization header
-// Expected format: "Authorization: Bearer <token>"
+// Supports checks if the request contains an opaque Bearer token in the Authorization header.
+// JWT-shaped tokens (three dot-separated parts: header.payload.signature) are excluded so
+// that the JWTAuthenticator handles them without any dependency on registration order.
+// Expected format: "Authorization: Bearer <opaque-token>"
 func (b *BearerTokenAuthenticator) Supports(c *gin.Context) bool {
 	authHeader := c.GetHeader("Authorization")
 
@@ -63,14 +65,23 @@ func (b *BearerTokenAuthenticator) Supports(c *gin.Context) bool {
 
 	// Extract the token part
 	token := strings.TrimPrefix(authHeader, "Bearer ")
+	token = strings.TrimSpace(token)
 
 	// Check if token is not empty after removing "Bearer " prefix
-	if strings.TrimSpace(token) == "" {
+	if token == "" {
 		b.Logger.Sugar().Debugw("Bearer token is empty")
 		return false
 	}
 
-	b.Logger.Sugar().Debugw("Valid Bearer token found in Authorization header")
+	// Exclude JWT-shaped tokens (three dot-separated parts).
+	// JWTs are handled by JWTAuthenticator; claiming to support them here would cause
+	// this authenticator to intercept them and fail via the opaque-token user provider.
+	if len(strings.Split(token, ".")) == 3 {
+		b.Logger.Sugar().Debugw("Bearer token looks like a JWT — deferring to JWTAuthenticator")
+		return false
+	}
+
+	b.Logger.Sugar().Debugw("Valid opaque Bearer token found in Authorization header")
 	return true
 }
 
