@@ -68,7 +68,11 @@ func (am *AuthenticationManager) Authenticate(c *gin.Context) bool {
 		// Step 3: Load the user using the credentials
 		user, err := auth.GetUser(credentials, am.UserProvider)
 		if err != nil {
-			am.Logger.Sugar().Errorw("Failed to load user",
+			// Warn, not Error: a rejected credential is an expected outcome
+			// (expired/revoked token, bad signature, unknown key…) — not a
+			// programming fault. Logging at ERROR would attach a stack trace in
+			// development mode and produce misleading "panic-like" output.
+			am.Logger.Sugar().Warnw("Failed to load user",
 				zap.Error(err))
 			auth.OnAuthenticationFailure(c)
 			return false
