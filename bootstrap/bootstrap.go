@@ -2,6 +2,7 @@ package bootstrap
 
 import (
 	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 )
 
 func NewApp() *App {
@@ -18,7 +19,11 @@ func NewApp() *App {
 
 	// Switch loger to dev mode if required
 	if app.Env.AppMode == "dev" {
-		app.Logger = zap.Must(zap.NewDevelopment())
+		// Use development logger but only attach stack traces to ERROR-level logs
+		// and above. The default zap.NewDevelopment() attaches stacks starting at
+		// WarnLevel, which produces misleading panic-like output for routine 403
+		// access-denied decisions.
+		app.Logger = zap.Must(zap.NewDevelopment(zap.AddStacktrace(zapcore.ErrorLevel)))
 	}
 
 	// Dump the configuration
