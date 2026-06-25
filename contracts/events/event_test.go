@@ -152,6 +152,14 @@ func TestEvent_ChainedMethods(t *testing.T) {
 	assert.Equal(t, "evt_parent", event.Metadata.CausationID)
 }
 
+func TestEvent_WithTags_Nil_NormalisedToEmpty(t *testing.T) {
+	event := NewEvent("subject.deleted.v1", nil).
+		WithTags(nil)
+
+	assert.NotNil(t, event.Metadata.Tags)
+	assert.Empty(t, event.Metadata.Tags)
+}
+
 func TestNewEvent_Tags_InitialisedEmpty(t *testing.T) {
 	event := NewEvent("user.created.v1", nil)
 	assert.NotNil(t, event.Metadata.Tags)

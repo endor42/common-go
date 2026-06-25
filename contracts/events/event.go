@@ -103,8 +103,12 @@ func (e *Event) WithCausationID(id string) *Event {
 
 // WithTags sets the tags on the event metadata.
 // Tags are used by consumers to drive side effects such as cache invalidation.
+// A nil slice is normalised to an empty slice to preserve the never-nil invariant.
 // Example: event.WithTags([]string{"subject"})
 func (e *Event) WithTags(tags []string) *Event {
+	if tags == nil {
+		tags = []string{}
+	}
 	e.Metadata.Tags = tags
 	return e
 }
