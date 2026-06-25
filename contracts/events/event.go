@@ -59,6 +59,11 @@ type Metadata struct {
 	// CausationID is the ID of the event that caused this event (optional).
 	// Used for event chain tracking.
 	CausationID string
+
+	// Tags is an optional list of labels attached to the event.
+	// Consumers can use tags to drive side effects such as cache invalidation.
+	// Example: ["subject"], ["organisation"]
+	Tags []string
 }
 
 // NewEvent creates a new event with auto-generated ID and metadata.
@@ -73,6 +78,7 @@ func NewEvent(name string, payload interface{}) *Event {
 			Source:        "",
 			Version:       extractVersion(name),
 			CausationID:   "",
+			Tags:          []string{},
 		},
 	}
 }
@@ -92,6 +98,18 @@ func (e *Event) WithSource(source string) *Event {
 // WithCausationID sets the causation ID.
 func (e *Event) WithCausationID(id string) *Event {
 	e.Metadata.CausationID = id
+	return e
+}
+
+// WithTags sets the tags on the event metadata.
+// Tags are used by consumers to drive side effects such as cache invalidation.
+// A nil slice is normalised to an empty slice to preserve the never-nil invariant.
+// Example: event.WithTags([]string{"subject"})
+func (e *Event) WithTags(tags []string) *Event {
+	if tags == nil {
+		tags = []string{}
+	}
+	e.Metadata.Tags = tags
 	return e
 }
 

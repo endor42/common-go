@@ -50,8 +50,8 @@ func TestEvent_WithCausationID(t *testing.T) {
 
 func TestEvent_GetVersion(t *testing.T) {
 	tests := []struct {
-		name          string
-		eventName     string
+		name            string
+		eventName       string
 		expectedVersion string
 	}{
 		{"v1", "user.created.v1", "v1"},
@@ -150,4 +150,41 @@ func TestEvent_ChainedMethods(t *testing.T) {
 	assert.Equal(t, "cor_123", event.Metadata.CorrelationID)
 	assert.Equal(t, "iam.handler", event.Metadata.Source)
 	assert.Equal(t, "evt_parent", event.Metadata.CausationID)
+}
+
+func TestEvent_WithTags_Nil_NormalisedToEmpty(t *testing.T) {
+	event := NewEvent("subject.deleted.v1", nil).
+		WithTags(nil)
+
+	assert.NotNil(t, event.Metadata.Tags)
+	assert.Empty(t, event.Metadata.Tags)
+}
+
+func TestNewEvent_Tags_InitialisedEmpty(t *testing.T) {
+	event := NewEvent("user.created.v1", nil)
+	assert.NotNil(t, event.Metadata.Tags)
+	assert.Empty(t, event.Metadata.Tags)
+}
+
+func TestEvent_WithTags(t *testing.T) {
+	event := NewEvent("subject.deleted.v1", nil).
+		WithTags([]string{"subject"})
+
+	assert.Equal(t, []string{"subject"}, event.Metadata.Tags)
+}
+
+func TestEvent_WithTags_Multiple(t *testing.T) {
+	event := NewEvent("subject.deleted.v1", nil).
+		WithTags([]string{"subject", "rbac"})
+
+	assert.Equal(t, []string{"subject", "rbac"}, event.Metadata.Tags)
+}
+
+func TestEvent_WithTags_Chained(t *testing.T) {
+	event := NewEvent("organisation.created.v1", nil).
+		WithSource("iam.organisations.model").
+		WithTags([]string{"organisation"})
+
+	assert.Equal(t, "iam.organisations.model", event.Metadata.Source)
+	assert.Equal(t, []string{"organisation"}, event.Metadata.Tags)
 }
