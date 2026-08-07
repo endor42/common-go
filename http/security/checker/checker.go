@@ -34,7 +34,21 @@ func (c *Checker) AddVoter(v voter.VoterInterface) {
 // HasPermission checks if the subject has the requested permission using all registered voters.
 // It iterates through all voters and returns true if ANY voter grants permission.
 // This implements an "affirmative" strategy where one positive vote is enough.
+//
+// When Owner is non-empty, the caller's Organisation must match Owner before voters
+// are consulted. This prevents cross-organisation access to org-scoped resources.
 func (c *Checker) HasPermission(ctx voter.AuthorizationContext) bool {
+	// Ownership check: if Owner is set, the caller's org must match the resource owner
+	if ctx.Owner != "" && ctx.Owner != ctx.Organisation {
+		c.Logger.Sugar().Warnw("Ownership check failed — caller org does not match resource owner",
+			zap.String("subject", ctx.Subject),
+			zap.String("organisation", ctx.Organisation),
+			zap.String("owner", ctx.Owner),
+			zap.String("resource", ctx.Resource),
+			zap.String("action", ctx.Action))
+		return false
+	}
+
 	if len(c.Voters) == 0 {
 		c.Logger.Sugar().Warnw("No voters registered in checker",
 			zap.String("resource", ctx.Resource),
@@ -59,11 +73,14 @@ func (c *Checker) HasPermission(ctx voter.AuthorizationContext) bool {
 	return false
 }
 
-// DenyAccessUnlessGranted checks if the user has permission and returns false if access is denied
+// DenyAccessUnlessGranted checks if the user has permission and returns false if access is denied.
 // This is a convenience method for Gin handlers that automatically sends a 403 Forbidden response
-// using RFC 7807 Problem Details format
-// Returns true if access is granted, false if denied (and response already sent)
-func (c *Checker) DenyAccessUnlessGranted(ctx *gin.Context, subject string, permission string) bool {
+// using RFC 7807 Problem Details format.
+// resourceOwner is the organisation that owns the resource being accessed. When non-empty,
+// access is denied if the caller's organisation (from the token) does not match.
+// Pass an empty string when the resource is not org-scoped.
+// Returns true if access is granted, false if denied (and response already sent).
+func (c *Checker) DenyAccessUnlessGranted(ctx *gin.Context, subject string, permission string, resourceOwner string) bool {
 	// Get the authentication token from the context
 	tokenValue, exists := ctx.Get("auth_token")
 	if !exists {
@@ -93,6 +110,7 @@ func (c *Checker) DenyAccessUnlessGranted(ctx *gin.Context, subject string, perm
 		Resource:     subject,
 		Action:       permission,
 		Organisation: token.GetOrganisation(),
+		Owner:        resourceOwner,
 		Attributes:   map[string]any{},
 	}
 

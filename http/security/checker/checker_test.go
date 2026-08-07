@@ -223,8 +223,8 @@ func TestDenyAccessUnlessGranted_Success(t *testing.T) {
 	mockToken := &MockToken{User: mockUser, Organisation: "org-123"}
 	c.Set("auth_token", mockToken)
 
-	// Test DenyAccessUnlessGranted
-	result := checker.DenyAccessUnlessGranted(c, "document", "read")
+	// Test DenyAccessUnlessGranted — no resource owner check
+	result := checker.DenyAccessUnlessGranted(c, "document", "read", "")
 
 	assert.True(t, result)
 	assert.Equal(t, http.StatusOK, w.Code) // No response should be written
@@ -249,7 +249,7 @@ func TestDenyAccessUnlessGranted_Denied(t *testing.T) {
 	c.Set("auth_token", mockToken)
 
 	// Test DenyAccessUnlessGranted
-	result := checker.DenyAccessUnlessGranted(c, "document", "read")
+	result := checker.DenyAccessUnlessGranted(c, "document", "read", "")
 
 	assert.False(t, result)
 	assert.Equal(t, http.StatusForbidden, w.Code)
@@ -273,7 +273,7 @@ func TestDenyAccessUnlessGranted_NoToken(t *testing.T) {
 	c, _ := gin.CreateTestContext(w)
 
 	// Test DenyAccessUnlessGranted without token
-	result := checker.DenyAccessUnlessGranted(c, "document", "read")
+	result := checker.DenyAccessUnlessGranted(c, "document", "read", "")
 
 	assert.False(t, result)
 	assert.Equal(t, http.StatusForbidden, w.Code)
@@ -300,7 +300,7 @@ func TestDenyAccessUnlessGranted_InvalidTokenType(t *testing.T) {
 	c.Set("auth_token", "invalid-token-string")
 
 	// Test DenyAccessUnlessGranted with invalid token
-	result := checker.DenyAccessUnlessGranted(c, "document", "read")
+	result := checker.DenyAccessUnlessGranted(c, "document", "read", "")
 
 	assert.False(t, result)
 	assert.Equal(t, http.StatusForbidden, w.Code)
@@ -333,7 +333,135 @@ func TestDenyAccessUnlessGranted_WithOrganisation(t *testing.T) {
 	c.Set("auth_token", mockToken)
 
 	// Test DenyAccessUnlessGranted
-	result := checker.DenyAccessUnlessGranted(c, "document", "read")
+	result := checker.DenyAccessUnlessGranted(c, "document", "read", "")
+
+	assert.True(t, result)
+	assert.Equal(t, http.StatusOK, w.Code)
+}
+
+// --- Ownership check tests ---
+
+func TestHasPermission_OwnerEmpty_NoOwnershipCheck(t *testing.T) {
+	logger := zap.NewNop()
+	checker := NewChecker(logger)
+
+	v := &MockVoter{ShouldGrant: true}
+	checker.AddVoter(v)
+
+	// Owner is empty → ownership check is skipped, voter decides
+	result := checker.HasPermission(voter.AuthorizationContext{
+		Subject:      "user-1",
+		Resource:     "iam:subjects",
+		Action:       "delete",
+		Organisation: "org-A",
+		Owner:        "",
+	})
+	assert.True(t, result)
+}
+
+func TestHasPermission_OwnerMatchesOrganisation_Granted(t *testing.T) {
+	logger := zap.NewNop()
+	checker := NewChecker(logger)
+
+	v := &MockVoter{ShouldGrant: true}
+	checker.AddVoter(v)
+
+	// Owner matches Organisation → ownership check passes, voter decides
+	result := checker.HasPermission(voter.AuthorizationContext{
+		Subject:      "user-1",
+		Resource:     "iam:subjects",
+		Action:       "delete",
+		Organisation: "org-A",
+		Owner:        "org-A",
+	})
+	assert.True(t, result)
+}
+
+func TestHasPermission_OwnerMismatchOrganisation_Denied(t *testing.T) {
+	logger := zap.NewNop()
+	checker := NewChecker(logger)
+
+	// Voter would grant, but ownership mismatch should deny first
+	v := &MockVoter{ShouldGrant: true}
+	checker.AddVoter(v)
+
+	result := checker.HasPermission(voter.AuthorizationContext{
+		Subject:      "user-1",
+		Resource:     "iam:subjects",
+		Action:       "delete",
+		Organisation: "org-A",
+		Owner:        "org-B",
+	})
+	assert.False(t, result)
+}
+
+func TestDenyAccessUnlessGranted_OwnerMatches_Granted(t *testing.T) {
+	logger := zap.NewNop()
+	checker := NewChecker(logger)
+
+	v := &MockVoter{ShouldGrant: true}
+	checker.AddVoter(v)
+
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+
+	mockUser := &MockUser{Identifier: "user-1"}
+	mockToken := &MockToken{User: mockUser, Organisation: "org-A"}
+	c.Set("auth_token", mockToken)
+
+	// Resource owner matches caller's org → should be granted
+	result := checker.DenyAccessUnlessGranted(c, "iam:subjects", "delete", "org-A")
+
+	assert.True(t, result)
+	assert.Equal(t, http.StatusOK, w.Code)
+}
+
+func TestDenyAccessUnlessGranted_OwnerMismatch_Denied(t *testing.T) {
+	logger := zap.NewNop()
+	checker := NewChecker(logger)
+
+	v := &MockVoter{ShouldGrant: true}
+	checker.AddVoter(v)
+
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+
+	mockUser := &MockUser{Identifier: "user-1"}
+	mockToken := &MockToken{User: mockUser, Organisation: "org-A"}
+	c.Set("auth_token", mockToken)
+
+	// Resource owner is org-B but caller is org-A → cross-org access denied
+	result := checker.DenyAccessUnlessGranted(c, "iam:subjects", "delete", "org-B")
+
+	assert.False(t, result)
+	assert.Equal(t, http.StatusForbidden, w.Code)
+
+	var response ProblemDetail
+	err := json.Unmarshal(w.Body.Bytes(), &response)
+	assert.NoError(t, err)
+	assert.Equal(t, http.StatusForbidden, response.Status)
+	assert.Equal(t, "Access denied", response.Title)
+}
+
+func TestDenyAccessUnlessGranted_OwnerEmpty_NoOwnershipCheck(t *testing.T) {
+	logger := zap.NewNop()
+	checker := NewChecker(logger)
+
+	v := &MockVoter{ShouldGrant: true}
+	checker.AddVoter(v)
+
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+
+	mockUser := &MockUser{Identifier: "user-1"}
+	mockToken := &MockToken{User: mockUser, Organisation: "org-A"}
+	c.Set("auth_token", mockToken)
+
+	// No resource owner → no ownership check, voter decides
+	result := checker.DenyAccessUnlessGranted(c, "iam:subjects", "read", "")
 
 	assert.True(t, result)
 	assert.Equal(t, http.StatusOK, w.Code)
