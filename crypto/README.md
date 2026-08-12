@@ -210,6 +210,71 @@ BenchmarkGenerateUUIDv7-12    2229980    526.0 ns/op    184 B/op    7 allocs/op
 
 UUID generation is thread-safe and can be called concurrently from multiple goroutines. The `crypto/rand` package used internally is safe for concurrent use.
 
+## Public ID Generation
+
+Organisation-bound public resource identifiers that embed a keyed HMAC fingerprint for zero-database-query ownership validation.
+
+### Format
+
+```
+<11-char base62 fingerprint>-<UUIDv7>
+5Rk9qMz3bXp-0198f3a1-7b42-7c91-a81c-123456789abc
+^^^^^^^^^^^  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+fingerprint              UUIDv7 (36 chars)
+ (11 chars)
+```
+
+Total length: **48 characters**
+
+### How It Works
+
+The fingerprint is derived from `HMAC-SHA256(server_secret, organisation.public_id)`, truncated to 64 bits, and encoded in base62. This allows an API gateway to verify that a resource _could_ belong to a given organisation without querying the database.
+
+```
+fingerprint mismatch → reject immediately (cheap gatekeeper)
+fingerprint match    → continue to authoritative RBAC/DB checks
+```
+
+### Usage
+
+```go
+import "github.com/endor42/common-go/crypto"
+
+// Server-side HMAC secret (store securely, never expose to clients)
+secret := []byte("your-256-bit-server-secret-here!")
+
+// Organisation's public ID (from JWT or database)
+orgPublicID := "0198f3a1-7b42-7c91-a81c-123456789abc"
+
+// Generate a public ID for a new resource
+resourceID, err := crypto.GeneratePublicID(secret, orgPublicID)
+// e.g. "5Rk9qMz3bXp-019bf3a1-7b42-7c91-a81c-abcdef012345"
+
+// Or use the Must variant (panics on error)
+resourceID := crypto.MustGeneratePublicID(secret, orgPublicID)
+
+// Validate ownership (constant-time comparison)
+orgFromJWT := "0198f3a1-7b42-7c91-a81c-123456789abc"
+if !crypto.ValidateOwnership(secret, orgFromJWT, resourceID) {
+    // Reject — fingerprint mismatch, resource does not belong to this org
+    http.Error(w, "Forbidden", http.StatusForbidden)
+    return
+}
+// Continue with authoritative RBAC/DB checks...
+
+// Extract parts if needed
+fingerprint, _ := crypto.ExtractFingerprint(resourceID) // "5Rk9qMz3bXp"
+uuid, _         := crypto.ExtractUUID(resourceID)        // "019bf3a1-7b42-..."
+```
+
+### Security Model
+
+- The fingerprint is a **cheap gatekeeper**, not the sole authorisation mechanism
+- A fingerprint match should **always** be followed by authoritative RBAC/DB checks
+- HMAC secret must be server-side only, never exposed to clients
+- Constant-time comparison prevents timing side-channel attacks
+- 64-bit fingerprint → collision probability negligible even with billions of organisations
+
 ### Testing
 
 Run tests:
