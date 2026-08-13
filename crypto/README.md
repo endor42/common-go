@@ -216,19 +216,28 @@ Organisation-bound public resource identifiers that embed a keyed HMAC fingerpri
 
 ### Format
 
+A 22-character Base62 string encoding 128 bits:
+
 ```
-<11-char base62 fingerprint>-<UUIDv7>
-5Rk9qMz3bXp-0198f3a1-7b42-7c91-a81c-123456789abc
-^^^^^^^^^^^  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-fingerprint              UUIDv7 (36 chars)
- (11 chars)
+┌────────────────────────────┬────────────────────────────┐
+│ Organisation fingerprint   │ Resource randomness        │
+│          64 bits           │         64 bits            │
+└────────────────────────────┴────────────────────────────┘
+                  │
+                  ▼
+             Base62 encode
+                  │
+                  ▼
+       5Rk9qMz3bXp7Hk2Lm9QaZ1
 ```
 
-Total length: **48 characters**
+No delimiter, no visible structure — a single opaque identifier.
 
 ### How It Works
 
-The fingerprint is derived from `HMAC-SHA256(server_secret, organisation.public_id)`, truncated to 64 bits, and encoded in base62. This allows an API gateway to verify that a resource _could_ belong to a given organisation without querying the database.
+The fingerprint is derived from `HMAC-SHA256(server_secret, organisation.public_id)`, truncated to 64 bits. This is bit-packed with a 64-bit cryptographically random resource component and Base62-encoded into a 22-character string.
+
+The API gateway can decode the public ID, extract the fingerprint, and compare it against `HMAC(secret, JWT.org)` — entirely in memory, with no database query.
 
 ```
 fingerprint mismatch → reject immediately (cheap gatekeeper)
@@ -248,7 +257,7 @@ orgPublicID := "0198f3a1-7b42-7c91-a81c-123456789abc"
 
 // Generate a public ID for a new resource
 resourceID, err := crypto.GeneratePublicID(secret, orgPublicID)
-// e.g. "5Rk9qMz3bXp-019bf3a1-7b42-7c91-a81c-abcdef012345"
+// e.g. "5Rk9qMz3bXp7Hk2Lm9QaZ1"
 
 // Or use the Must variant (panics on error)
 resourceID := crypto.MustGeneratePublicID(secret, orgPublicID)
@@ -262,9 +271,8 @@ if !crypto.ValidateOwnership(secret, orgFromJWT, resourceID) {
 }
 // Continue with authoritative RBAC/DB checks...
 
-// Extract parts if needed
-fingerprint, _ := crypto.ExtractFingerprint(resourceID) // "5Rk9qMz3bXp"
-uuid, _         := crypto.ExtractUUID(resourceID)        // "019bf3a1-7b42-..."
+// Decode into components if needed
+fingerprint, resource, _ := crypto.DecodePublicID(resourceID)
 ```
 
 ### Security Model
@@ -274,6 +282,7 @@ uuid, _         := crypto.ExtractUUID(resourceID)        // "019bf3a1-7b42-..."
 - HMAC secret must be server-side only, never exposed to clients
 - Constant-time comparison prevents timing side-channel attacks
 - 64-bit fingerprint → collision probability negligible even with billions of organisations
+- No visible delimiter — attacker cannot identify fingerprint vs random portion
 
 ### Testing
 
