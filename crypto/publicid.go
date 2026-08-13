@@ -86,6 +86,33 @@ func MustGeneratePublicID(secret []byte, orgPublicID string) string {
 	return id
 }
 
+// GenerateOpaqueID generates a 22-character Base62 opaque identifier from
+// 128 bits of cryptographically secure random data.
+//
+// Unlike GeneratePublicID, no fingerprint is embedded — the full 128 bits
+// are random. Use this for entities that do not require ownership gating
+// (e.g. organisations, vendors, namespaces).
+//
+// The output has the same shape and length as GeneratePublicID, making all
+// public identifiers uniform across the system.
+func GenerateOpaqueID() (string, error) {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("failed to generate opaque ID: %w", err)
+	}
+	return encodeBigBase62(b), nil
+}
+
+// MustGenerateOpaqueID generates a 22-character Base62 opaque identifier
+// and panics if random generation fails. Use when failure is unrecoverable.
+func MustGenerateOpaqueID() string {
+	id, err := GenerateOpaqueID()
+	if err != nil {
+		panic(fmt.Sprintf("failed to generate opaque ID: %v", err))
+	}
+	return id
+}
+
 // DecodePublicID decodes a 22-character Base62 public ID into its two components:
 // the 64-bit organisation fingerprint and the 64-bit resource random value.
 //

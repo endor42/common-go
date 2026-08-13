@@ -153,6 +153,48 @@ func TestDecodePublicID_InvalidChars(t *testing.T) {
 	}
 }
 
+// --- GenerateOpaqueID ---
+
+func TestGenerateOpaqueID_Format(t *testing.T) {
+	id, err := GenerateOpaqueID()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(id) != PublicIDLength {
+		t.Errorf("expected length %d, got %d for %q", PublicIDLength, len(id), id)
+	}
+}
+
+func TestGenerateOpaqueID_Base62Only(t *testing.T) {
+	id, err := GenerateOpaqueID()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !base62Pattern.MatchString(id) {
+		t.Errorf("opaque ID contains non-base62 characters: %q", id)
+	}
+}
+
+func TestGenerateOpaqueID_Unique(t *testing.T) {
+	id1, _ := GenerateOpaqueID()
+	id2, _ := GenerateOpaqueID()
+	if id1 == id2 {
+		t.Error("expected different opaque IDs for separate calls")
+	}
+}
+
+func TestMustGenerateOpaqueID_DoesNotPanic(t *testing.T) {
+	defer func() {
+		if r := recover(); r != nil {
+			t.Errorf("unexpected panic: %v", r)
+		}
+	}()
+	id := MustGenerateOpaqueID()
+	if len(id) != PublicIDLength {
+		t.Errorf("expected length %d, got %d", PublicIDLength, len(id))
+	}
+}
+
 // --- ValidateOwnership ---
 
 func TestValidateOwnership_Match(t *testing.T) {
