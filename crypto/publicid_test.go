@@ -106,6 +106,28 @@ func TestMustGeneratePublicID_DoesNotPanic(t *testing.T) {
 	}
 }
 
+func TestGeneratePublicID_NoPrefixLeakage(t *testing.T) {
+	// IDs from the same org should NOT share a common prefix
+	id1 := MustGeneratePublicID(testSecret, testOrgID)
+	id2 := MustGeneratePublicID(testSecret, testOrgID)
+
+	// Check that the first few characters differ (the XOR diffusion
+	// ensures the fingerprint is spread across all characters)
+	sharedPrefix := 0
+	for i := 0; i < len(id1) && i < len(id2); i++ {
+		if id1[i] == id2[i] {
+			sharedPrefix++
+		} else {
+			break
+		}
+	}
+	// With 64-bit random XOR'd into the top half, a shared prefix longer
+	// than 3 characters would be extraordinarily unlikely
+	if sharedPrefix > 3 {
+		t.Errorf("same-org IDs share a %d-char prefix (XOR diffusion failure): %q vs %q", sharedPrefix, id1, id2)
+	}
+}
+
 // --- DecodePublicID ---
 
 func TestDecodePublicID_Valid(t *testing.T) {
@@ -129,9 +151,9 @@ func TestDecodePublicID_RoundTrip(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	// Re-encode and compare
+	// Re-encode with XOR (matching GeneratePublicID's encoding) and compare
 	combined := make([]byte, 16)
-	binary.BigEndian.PutUint64(combined[:8], fp)
+	binary.BigEndian.PutUint64(combined[:8], fp^resource)
 	binary.BigEndian.PutUint64(combined[8:], resource)
 	reEncoded := encodeBigBase62(combined)
 	if reEncoded != id {

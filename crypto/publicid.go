@@ -45,7 +45,7 @@ func GenerateFingerprint(secret []byte, orgPublicID string) []byte {
 // The returned ID is a 22-character Base62 string encoding 128 bits:
 //
 //	┌────────────────────────────┬────────────────────────────┐
-//	│ Organisation fingerprint   │ Resource randomness        │
+//	│ fingerprint XOR resource   │ Resource randomness        │
 //	│          64 bits           │         64 bits            │
 //	└────────────────────────────┴────────────────────────────┘
 //	                  │
@@ -55,23 +55,34 @@ func GenerateFingerprint(secret []byte, orgPublicID string) []byte {
 //	                  ▼
 //	       22-character public ID
 //
+// The top 64 bits store (fingerprint XOR resource) so that every character
+// of the encoded ID depends on both the organisation fingerprint and the
+// random component. This prevents resources from the same organisation
+// sharing a visible prefix. To recover the fingerprint, XOR the two halves:
+//
+//	fingerprint = top64 XOR bottom64
+//
 // Example: "5Rk9qMz3bXp7Hk2Lm9QaZ1"
 //
 // The fingerprint is derived from HMAC-SHA256(secret, orgPublicID) and allows
 // zero-database-query ownership validation at the API gateway.
 func GeneratePublicID(secret []byte, orgPublicID string) (string, error) {
 	fingerprint := GenerateFingerprint(secret, orgPublicID)
+	fpVal := binary.BigEndian.Uint64(fingerprint)
 
 	// Generate 64-bit cryptographically secure random resource component
 	resourceRandom := make([]byte, 8)
 	if _, err := rand.Read(resourceRandom); err != nil {
 		return "", fmt.Errorf("failed to generate public ID: %w", err)
 	}
+	resVal := binary.BigEndian.Uint64(resourceRandom)
 
-	// Combine into 128-bit value: (fingerprint << 64) | resourceRandom
+	// XOR fingerprint with resource to diffuse the fingerprint across all bits.
+	// The top 64 bits become (fingerprint ^ resource), the bottom 64 bits
+	// remain the resource random. To recover: fingerprint = top ^ bottom.
 	combined := make([]byte, 16)
-	copy(combined[:8], fingerprint)
-	copy(combined[8:], resourceRandom)
+	binary.BigEndian.PutUint64(combined[:8], fpVal^resVal)
+	binary.BigEndian.PutUint64(combined[8:], resVal)
 
 	return encodeBigBase62(combined), nil
 }
@@ -116,6 +127,9 @@ func MustGenerateOpaqueID() string {
 // DecodePublicID decodes a 22-character Base62 public ID into its two components:
 // the 64-bit organisation fingerprint and the 64-bit resource random value.
 //
+// The fingerprint is recovered by XORing the two 64-bit halves of the decoded
+// 128-bit value: fingerprint = top64 XOR bottom64.
+//
 // Returns an error if the public ID is not exactly 22 characters or contains
 // invalid Base62 characters.
 func DecodePublicID(publicID string) (fingerprint uint64, resource uint64, err error) {
@@ -133,8 +147,11 @@ func DecodePublicID(publicID string) (fingerprint uint64, resource uint64, err e
 	offset := 16 - len(b)
 	copy(padded[offset:], b)
 
-	fingerprint = binary.BigEndian.Uint64(padded[:8])
+	xored := binary.BigEndian.Uint64(padded[:8])
 	resource = binary.BigEndian.Uint64(padded[8:])
+
+	// Recover fingerprint: top64 = fingerprint XOR resource, so fingerprint = top64 XOR resource
+	fingerprint = xored ^ resource
 	return fingerprint, resource, nil
 }
 
