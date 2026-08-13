@@ -1,12 +1,25 @@
-# Implementation Plan: `crypto/publicid`
+# Implementation Plan: `crypto/publicid` (v2 — bit-packed Base62)
 
 ## Overview
 
-Organisation-bound public resource IDs that embed a keyed HMAC fingerprint of the owning organisation's public ID into the resource's public ID.
+Organisation-bound public resource IDs that bit-pack a 64-bit HMAC fingerprint with a 64-bit random resource component into a single 22-character Base62 string. No delimiter, no visible structure.
 
-**Format:** `<11-char base62 fingerprint>-<UUIDv7>`  
-**Example:** `5Rk9qMz3bXp-0198f3a1-7b42-7c91-a81c-123456789abc`  
-**Total length:** 48 characters
+**Format:** Single 22-char Base62 string encoding 128 bits
+**Example:** `5Rk9qMz3bXp7Hk2Lm9QaZ1`
+
+```
+┌────────────────────────────┬────────────────────────────┐
+│ Organisation fingerprint   │ Resource randomness        │
+│          64 bits           │         64 bits            │
+└────────────────────────────┴────────────────────────────┘
+                  │
+                  ▼
+             Base62 encode → 22 characters
+```
+
+### Why v2?
+
+v1 used `<11-char fingerprint>-<UUIDv7>` (48 chars). The database already provides the real primary key via auto-increment integers, so UUIDv7's time-ordering and distributed uniqueness are unnecessary. The new design is shorter, has no visible delimiter (harder for attackers to identify structure), and is purpose-built for the actual requirements.
 
 ---
 
@@ -24,7 +37,7 @@ Organisation-bound public resource IDs that embed a keyed HMAC fingerprint of th
 
 | Name | Value | Description |
 |------|-------|-------------|
-| `FingerprintLength` | `11` | Base62-encoded 64-bit HMAC fingerprint length |
+| `PublicIDLength` | `22` | Fixed length of Base62-encoded 128-bit public ID |
 
 ---
 
@@ -32,12 +45,11 @@ Organisation-bound public resource IDs that embed a keyed HMAC fingerprint of th
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `GenerateFingerprint` | `(secret []byte, orgPublicID string) string` | HMAC-SHA256 → first 8 bytes → 11-char base62. Deterministic, no error. |
-| `GeneratePublicID` | `(secret []byte, orgPublicID string) (string, error)` | `GenerateFingerprint()` + `-` + `GenerateUUIDv7()` |
-| `MustGeneratePublicID` | `(secret []byte, orgPublicID string) string` | Panic wrapper for `GeneratePublicID` |
-| `ExtractFingerprint` | `(publicID string) (string, error)` | Returns first 11 chars; validates format |
-| `ExtractUUID` | `(publicID string) (string, error)` | Returns UUID portion (after char 12); validates format |
-| `ValidateOwnership` | `(secret []byte, orgPublicID, resourcePublicID string) bool` | Computes fingerprint, extracts from ID, constant-time compares |
+| `GenerateFingerprint` | `(secret []byte, orgPublicID string) []byte` | HMAC-SHA256 → first 8 bytes (64 bits). Deterministic. |
+| `GeneratePublicID` | `(secret []byte, orgPublicID string) (string, error)` | Fingerprint + 64-bit random → 128-bit → Base62 (22 chars) |
+| `MustGeneratePublicID` | `(secret []byte, orgPublicID string) string` | Panic wrapper |
+| `DecodePublicID` | `(publicID string) (fingerprint uint64, resource uint64, error)` | Base62 decode → extract both 64-bit halves |
+| `ValidateOwnership` | `(secret []byte, orgPublicID, resourcePublicID string) bool` | Decode + constant-time fingerprint comparison |
 
 ---
 
@@ -45,16 +57,9 @@ Organisation-bound public resource IDs that embed a keyed HMAC fingerprint of th
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `encodeBase62` | `(b []byte) string` | Encodes 8 bytes (uint64) into exactly 11 base62 chars, zero-padded |
-
----
-
-## Implementation Details
-
-1. **`GenerateFingerprint`**: `hmac.New(sha256.New, secret)` → `Write([]byte(orgPublicID))` → `Sum(nil)[:8]` → `encodeBase62`
-2. **`encodeBase62`**: Convert 8 bytes to `uint64` via `binary.BigEndian.Uint64`, repeatedly `mod 62` / `div 62`, reverse, pad to 11 chars
-3. **`ValidateOwnership`**: Uses `crypto/subtle.ConstantTimeCompare` for timing-attack resistance
-4. **`ExtractFingerprint` / `ExtractUUID`**: Validate minimum length (48 chars), validate separator at position 11
+| `encodeBigBase62` | `(b []byte) string` | Encodes 16 bytes (128-bit) into exactly 22 Base62 chars via `math/big` |
+| `decodeBigBase62` | `(s string) ([]byte, error)` | Decodes Base62 string back to raw bytes |
+| `base62Index` | `(c byte) int` | Returns index of char in base62 charset, or -1 |
 
 ---
 
@@ -62,9 +67,10 @@ Organisation-bound public resource IDs that embed a keyed HMAC fingerprint of th
 
 - `crypto/hmac` — HMAC computation
 - `crypto/sha256` — Hash function
+- `crypto/rand` — Secure random for resource component
 - `crypto/subtle` — Constant-time comparison
-- `encoding/binary` — Byte-to-uint64 conversion
-- `crypto/uuid.go` — Reuses `GenerateUUIDv7()`
+- `encoding/binary` — Byte ↔ uint64 conversion
+- `math/big` — 128-bit Base62 encode/decode
 - `crypto/hash.go` — Reuses `base62` charset constant
 
 ---
@@ -76,34 +82,27 @@ Organisation-bound public resource IDs that embed a keyed HMAC fingerprint of th
 | 1 | `TestGenerateFingerprint_Deterministic` | Same inputs → same output |
 | 2 | `TestGenerateFingerprint_DifferentOrgs` | Different orgs → different fingerprints |
 | 3 | `TestGenerateFingerprint_DifferentSecrets` | Different secrets → different fingerprints |
-| 4 | `TestGenerateFingerprint_Length` | Always 11 chars |
-| 5 | `TestGenerateFingerprint_Base62Only` | Output contains only base62 characters |
-| 6 | `TestGeneratePublicID_Format` | Output is `<11 chars>-<UUIDv7>` |
-| 7 | `TestGeneratePublicID_ContainsFingerprint` | Fingerprint portion matches `GenerateFingerprint` |
-| 8 | `TestMustGeneratePublicID_DoesNotPanic` | No panic on valid inputs |
-| 9 | `TestExtractFingerprint_Valid` | Extracts correct 11 chars |
-| 10 | `TestExtractFingerprint_TooShort` | Returns error |
-| 11 | `TestExtractUUID_Valid` | Extracts valid UUIDv7 |
-| 12 | `TestExtractUUID_TooShort` | Returns error |
-| 13 | `TestValidateOwnership_Match` | Returns true for correct org |
-| 14 | `TestValidateOwnership_Mismatch` | Returns false for wrong org |
-| 15 | `TestValidateOwnership_InvalidPublicID` | Returns false for malformed ID |
-
----
-
-## Security Considerations
-
-- HMAC secret must be server-side only, never exposed to clients
-- Constant-time comparison prevents timing side-channel attacks
-- Fingerprint is a **cheap gatekeeper** only — authoritative RBAC/DB check remains Stage 2
-- Fingerprint collision = false positive at gate, caught by Stage 2
+| 4 | `TestGenerateFingerprint_Length` | Always 8 bytes |
+| 5 | `TestGeneratePublicID_Format` | Output is exactly 22 chars |
+| 6 | `TestGeneratePublicID_Base62Only` | Only base62 characters |
+| 7 | `TestGeneratePublicID_ContainsFingerprint` | Decoded fingerprint matches GenerateFingerprint |
+| 8 | `TestGeneratePublicID_Unique` | Two calls produce different IDs |
+| 9 | `TestMustGeneratePublicID_DoesNotPanic` | No panic on valid inputs |
+| 10 | `TestDecodePublicID_Valid` | Decodes to non-zero components |
+| 11 | `TestDecodePublicID_RoundTrip` | Encode → decode → re-encode matches |
+| 12 | `TestDecodePublicID_WrongLength` | Returns error |
+| 13 | `TestDecodePublicID_InvalidChars` | Returns error |
+| 14 | `TestValidateOwnership_Match` | Returns true for correct org |
+| 15 | `TestValidateOwnership_Mismatch` | Returns false for wrong org |
+| 16 | `TestValidateOwnership_DifferentSecret` | Returns false with wrong secret |
+| 17 | `TestValidateOwnership_InvalidPublicID` | Returns false for malformed ID |
 
 ---
 
 ## Status
 
-- [ ] Implement `crypto/publicid.go`
-- [ ] Implement `crypto/publicid_test.go`
-- [ ] Update `crypto/README.md`
-- [ ] Run all tests
+- [x] Implement `crypto/publicid.go`
+- [x] Implement `crypto/publicid_test.go`
+- [x] Update `crypto/README.md`
+- [x] Run all tests (39 passing)
 - [ ] Create branch, commit, and PR
