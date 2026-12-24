@@ -46,6 +46,12 @@ q := &sql.QueryBuilder{
 
 MySQL-specific database adapter and utilities.
 
+#### PostgreSQL Adapter (`db/postgres/`)
+
+PostgreSQL connection with pooling, built on `pgx` and `sqlx`, with UTC times and strict settings.
+
+**Documentation:** [db/postgres/adapter/README.md](./db/postgres/adapter/README.md)
+
 ### 📊 Data Structures (`data/`)
 
 Common data structures for filtering, sorting, and display configuration.
