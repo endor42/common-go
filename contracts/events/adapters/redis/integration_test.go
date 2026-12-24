@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -748,4 +749,103 @@ func TestIntegration_ListenerAckOnShutdown(t *testing.T) {
 	pending, err := client.XPending(context.Background(), streamName, config.ConsumerGroup).Result()
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), pending.Count, "successfully handled event must be ACKed before Listen returns")
+}
+
+type nogroupCounterHook struct {
+	count atomic.Int64
+}
+
+func (h *nogroupCounterHook) DialHook(next goredis.DialHook) goredis.DialHook { return next }
+func (h *nogroupCounterHook) ProcessPipelineHook(next goredis.ProcessPipelineHook) goredis.ProcessPipelineHook {
+	return next
+}
+func (h *nogroupCounterHook) ProcessHook(next goredis.ProcessHook) goredis.ProcessHook {
+	return func(ctx context.Context, cmd goredis.Cmder) error {
+		err := next(ctx, cmd)
+		if cmd.Name() == "xreadgroup" && isNoGroupError(err) {
+			h.count.Add(1)
+		}
+		return err
+	}
+}
+
+// TestIntegration_RecoversAfterFlushOrStreamDelete reproduces issue #59:
+// after FLUSHDB or DEL stream mid-subscription, a running StreamAdapter
+// recreates the consumer group from "0", delivers events published after
+// the reset, and does not spin on NOGROUP errors.
+func TestIntegration_RecoversAfterFlushOrStreamDelete(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		reset func(ctx context.Context, client *goredis.Client, stream string) error
+	}{
+		{
+			name: "FLUSHDB",
+			reset: func(ctx context.Context, client *goredis.Client, _ string) error {
+				return client.FlushDB(ctx).Err()
+			},
+		},
+		{
+			name: "DEL stream",
+			reset: func(ctx context.Context, client *goredis.Client, stream string) error {
+				return client.Del(ctx, stream).Err()
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := setupRedis(t)
+			defer client.Close()
+
+			counter := &nogroupCounterHook{}
+			client.AddHook(counter)
+
+			streamName := fmt.Sprintf("test:integration:reset:%s", strings.ReplaceAll(tc.name, " ", "_"))
+			defer cleanupRedis(t, client, streamName)
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			config := DefaultStreamConfig(streamName, "test-group", "test-consumer")
+			config.BlockTime = 100 * time.Millisecond
+			config.RetryTimeout = 200 * time.Millisecond
+			config.ClaimMinIdleTime = 100 * time.Millisecond
+
+			adapter, err := NewStreamAdapter(client, config)
+			require.NoError(t, err)
+			defer adapter.Close()
+
+			eventChan, err := adapter.Subscribe(ctx)
+			require.NoError(t, err)
+
+			// 1. Before reset: delivery works normally.
+			require.NoError(t, adapter.Publish(ctx, events.NewEvent("before.reset.v1", "1")))
+			select {
+			case ev := <-eventChan:
+				assert.Equal(t, "before.reset.v1", ev.Name)
+				require.NoError(t, ev.Ack(ctx))
+			case <-time.After(5 * time.Second):
+				t.Fatal("timed out waiting for event before reset")
+			}
+
+			// 2. Reset Redis / delete stream, then immediately publish a new event
+			//    (recreates the stream key without the consumer group).
+			require.NoError(t, tc.reset(ctx, client, streamName))
+			require.NoError(t, adapter.Publish(ctx, events.NewEvent("after.reset.v1", "2")))
+
+			// 3. Running subscriber must recreate the group from "0" and deliver it.
+			select {
+			case ev := <-eventChan:
+				assert.Equal(t, "after.reset.v1", ev.Name)
+				require.NoError(t, ev.Ack(ctx))
+			case <-time.After(5 * time.Second):
+				t.Fatalf("timed out waiting for event after %s (nogroup_errors=%d)", tc.name, counter.count.Load())
+			}
+
+			// Should not have spun on NOGROUP (at most a couple before recovery).
+			assert.LessOrEqual(t, counter.count.Load(), int64(5), "consumer should recover immediately instead of spinning on NOGROUP")
+
+			pending, err := client.XPending(ctx, streamName, config.ConsumerGroup).Result()
+			require.NoError(t, err)
+			assert.Equal(t, int64(0), pending.Count)
+		})
+	}
 }

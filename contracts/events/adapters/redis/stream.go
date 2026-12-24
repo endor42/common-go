@@ -122,14 +122,52 @@ func NewStreamAdapterWithMetrics(client *goredis.Client, config StreamConfig, m 
 
 // ensureConsumerGroup creates the consumer group if it doesn't exist.
 func (a *StreamAdapter) ensureConsumerGroup(ctx context.Context) error {
-	// Try to create the consumer group
-	// If it already exists, Redis will return an error that we can ignore
+	// Try to create the consumer group starting at "0" so messages
+	// published before the group is created (or recreated after a Redis
+	// flush/restart) are still delivered.
+	// If it already exists, Redis returns a BUSYGROUP error that we ignore.
 	err := a.client.XGroupCreateMkStream(ctx, a.config.StreamName, a.config.ConsumerGroup, "0").Err()
-	if err != nil && err.Error() != "BUSYGROUP Consumer Group name already exists" {
+	if err != nil && !strings.HasPrefix(err.Error(), "BUSYGROUP") {
 		return fmt.Errorf("failed to create consumer group: %w", err)
 	}
 
 	return nil
+}
+
+// isNoGroupError reports whether err is a Redis NOGROUP error (e.g. after
+// FLUSHDB, stream deletion, or restarting a non-persistent Redis instance).
+func isNoGroupError(err error) bool {
+	return err != nil && strings.HasPrefix(err.Error(), "NOGROUP")
+}
+
+const (
+	minReadErrorBackoff = 100 * time.Millisecond
+	maxReadErrorBackoff = 1 * time.Second
+)
+
+// nextBackoff doubles current backoff up to maxReadErrorBackoff, starting
+// at minReadErrorBackoff when current <= 0.
+func nextBackoff(current time.Duration) time.Duration {
+	if current <= 0 {
+		return minReadErrorBackoff
+	}
+	next := current * 2
+	if next > maxReadErrorBackoff {
+		return maxReadErrorBackoff
+	}
+	return next
+}
+
+// sleepWithContext waits for d or returns false early if ctx is cancelled.
+func sleepWithContext(ctx context.Context, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
 }
 
 // Name returns the adapter name for logging/metrics.
@@ -308,6 +346,8 @@ func (a *StreamAdapter) Subscribe(ctx context.Context) (<-chan *events.Event, er
 // It must not close eventChan: Subscribe owns closing it, after both this
 // goroutine and claimPendingMessages have returned.
 func (a *StreamAdapter) consumeEvents(ctx context.Context, eventChan chan<- *events.Event) {
+	var backoff time.Duration
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -330,13 +370,30 @@ func (a *StreamAdapter) consumeEvents(ctx context.Context, eventChan chan<- *eve
 
 				// Redis Nil means no messages available (timeout)
 				if err == goredis.Nil {
+					backoff = 0
 					continue
 				}
 
-				// Log error and continue (don't stop consumer)
-				// In production, this should use a proper logger
+				// If the stream or consumer group disappeared (e.g. Redis
+				// restart without persistence, FLUSHDB, or DEL stream),
+				// recreate the group from "0" and resume immediately.
+				if isNoGroupError(err) {
+					if recErr := a.ensureConsumerGroup(ctx); recErr == nil {
+						backoff = 0
+						continue
+					}
+				}
+
+				// Back off on transient/repeated errors so we don't spin a
+				// CPU core or flood Redis during an outage.
+				backoff = nextBackoff(backoff)
+				if !sleepWithContext(ctx, backoff) {
+					return
+				}
 				continue
 			}
+
+			backoff = 0
 
 			// Process messages
 			for _, stream := range streams {
@@ -526,8 +583,14 @@ func (a *StreamAdapter) claimPendingOnce(ctx context.Context, eventChan chan<- *
 			Count:  a.config.BatchSize,
 		}).Result()
 
-		if err != nil || len(pending) == 0 {
-			// Log error and continue next tick (or scan complete)
+		if err != nil {
+			if isNoGroupError(err) {
+				_ = a.ensureConsumerGroup(ctx)
+			}
+			// Log error and continue next tick
+			return ctx.Err() == nil
+		}
+		if len(pending) == 0 {
 			return ctx.Err() == nil
 		}
 

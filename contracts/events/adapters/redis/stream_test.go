@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"testing"
+	"time"
 
 	"github.com/endor42/common-go/contracts/events"
 	goredis "github.com/redis/go-redis/v9"
@@ -418,4 +419,29 @@ func TestNextPendingStart(t *testing.T) {
 			assert.Equal(t, tt.want, nextPendingStart(tt.id))
 		})
 	}
+}
+
+func TestIsNoGroupError(t *testing.T) {
+	assert.False(t, isNoGroupError(nil))
+	assert.False(t, isNoGroupError(errors.New("connection refused")))
+	assert.True(t, isNoGroupError(errors.New("NOGROUP No such key 's' or consumer group 'g' in XREADGROUP with GROUP option")))
+}
+
+func TestNextBackoff(t *testing.T) {
+	assert.Equal(t, 100*time.Millisecond, nextBackoff(0))
+	assert.Equal(t, 200*time.Millisecond, nextBackoff(100*time.Millisecond))
+	assert.Equal(t, 400*time.Millisecond, nextBackoff(200*time.Millisecond))
+	assert.Equal(t, 800*time.Millisecond, nextBackoff(400*time.Millisecond))
+	assert.Equal(t, 1*time.Second, nextBackoff(800*time.Millisecond))
+	assert.Equal(t, 1*time.Second, nextBackoff(1*time.Second))
+}
+
+func TestSleepWithContext_RespectsCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	start := time.Now()
+	ok := sleepWithContext(ctx, 5*time.Second)
+	assert.False(t, ok)
+	assert.Less(t, time.Since(start), 500*time.Millisecond)
 }
