@@ -48,6 +48,11 @@ type StreamAdapter struct {
 
 	// cancelFunc is used to cancel the background workers
 	cancelFunc context.CancelFunc
+
+	// workersDone is closed once both subscription workers have returned
+	// and the event channel has been closed. Guarded by mu together with
+	// cancelFunc; Close snapshots both under mu and waits outside it.
+	workersDone chan struct{}
 }
 
 // NewStreamAdapter creates a new Redis Stream adapter.
@@ -135,24 +140,39 @@ func (a *StreamAdapter) Name() string {
 // Close cleanly shuts down the adapter.
 //
 // This method:
-//   - Cancels background workers
 //   - Marks adapter as closed
+//   - Cancels background workers
+//   - Waits for the background workers to return (so no worker is using
+//     the Redis client afterwards)
 //   - Does NOT close the Redis client (caller owns it)
 //
-// This method is idempotent - safe to call multiple times.
+// This method is idempotent - safe to call multiple times. Concurrent and
+// repeated calls also wait for the workers to exit before returning.
+//
+// The wait happens outside mu: workers may need mu (via isClosed/ACK)
+// while shutting down, so holding it here would deadlock.
 func (a *StreamAdapter) Close() error {
 	a.mu.Lock()
-	defer a.mu.Unlock()
-
 	if a.closed {
+		done := a.workersDone
+		a.mu.Unlock()
+		if done != nil {
+			<-done
+		}
 		return nil // Already closed
 	}
 
 	a.closed = true
+	cancel := a.cancelFunc
+	done := a.workersDone
+	a.mu.Unlock()
 
-	// Cancel background workers if running
-	if a.cancelFunc != nil {
-		a.cancelFunc()
+	// Cancel background workers if running, then wait for them to return.
+	if cancel != nil {
+		cancel()
+	}
+	if done != nil {
+		<-done
 	}
 
 	return nil
@@ -237,9 +257,10 @@ func (a *StreamAdapter) Publish(ctx context.Context, event *events.Event) error 
 //   - Uses XREADGROUP to read as part of consumer group
 //   - Sets ACK/NACK functions on each event
 //
-// The channel is closed when:
-//   - The context is cancelled
-//   - The adapter is closed
+// The channel is closed once both background workers have returned,
+// which happens when the context is cancelled or Close is called. Close
+// waits for the workers, so after Close returns no worker sends on the
+// channel or uses the Redis client.
 //
 // Only one subscription is allowed per adapter instance.
 func (a *StreamAdapter) Subscribe(ctx context.Context) (<-chan *events.Event, error) {
@@ -252,23 +273,41 @@ func (a *StreamAdapter) Subscribe(ctx context.Context) (<-chan *events.Event, er
 
 	// Create a cancellable context for the consumer
 	consumerCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
 	a.mu.Lock()
 	a.cancelFunc = cancel
+	a.workersDone = done
 	a.mu.Unlock()
 
-	// Start background consumer
-	go a.consumeEvents(consumerCtx, eventChan)
-
-	// Start background worker to claim pending messages
-	go a.claimPendingMessages(consumerCtx, eventChan)
+	// Start background workers: the consumer and the pending-message claim
+	// loop both send on eventChan, so neither may close it. Ownership of
+	// closing belongs to a dedicated goroutine that waits for both workers
+	// to return first; closing from one worker while the other is still
+	// sending panics with "send on closed channel" (issue #54).
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		a.consumeEvents(consumerCtx, eventChan)
+	}()
+	go func() {
+		defer wg.Done()
+		a.claimPendingMessages(consumerCtx, eventChan)
+	}()
+	go func() {
+		wg.Wait()
+		close(eventChan)
+		close(done)
+	}()
 
 	return eventChan, nil
 }
 
 // consumeEvents is the background goroutine that reads from Redis Stream.
+//
+// It must not close eventChan: Subscribe owns closing it, after both this
+// goroutine and claimPendingMessages have returned.
 func (a *StreamAdapter) consumeEvents(ctx context.Context, eventChan chan<- *events.Event) {
-	defer close(eventChan)
-
 	for {
 		select {
 		case <-ctx.Done():

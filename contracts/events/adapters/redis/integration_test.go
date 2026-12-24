@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -543,4 +544,146 @@ func TestIntegration_StuckPendingDoesNotStarveOthers(t *testing.T) {
 		return pendingCount(ctx, client, streamName, config.ConsumerGroup) == 0
 	}, 5*time.Second, 50*time.Millisecond, "no messages should remain pending")
 	assert.Equal(t, int64(2), dlqLength(ctx, client, streamName))
+}
+
+// shutdownDuringClaimHook delays the first XCLAIM reply after running
+// trigger (shutdown), widening the race window between the two adapter
+// worker goroutines during shutdown (regression test for issue #54). The
+// delay is time-based rather than waiting for channel close: with the fix
+// the channel only closes after the claim worker returns, so waiting for
+// close here would deadlock.
+type shutdownDuringClaimHook struct {
+	trigger   func()
+	triggered chan struct{}
+	released  chan struct{}
+	delay     time.Duration
+	once      sync.Once
+}
+
+func (h *shutdownDuringClaimHook) DialHook(next goredis.DialHook) goredis.DialHook {
+	return next
+}
+
+func (h *shutdownDuringClaimHook) ProcessPipelineHook(next goredis.ProcessPipelineHook) goredis.ProcessPipelineHook {
+	return next
+}
+
+func (h *shutdownDuringClaimHook) ProcessHook(next goredis.ProcessHook) goredis.ProcessHook {
+	return func(ctx context.Context, cmd goredis.Cmder) error {
+		err := next(ctx, cmd)
+		if cmd.Name() == "xclaim" {
+			h.once.Do(func() {
+				close(h.triggered)
+				h.trigger()
+				time.Sleep(h.delay)
+				close(h.released)
+			})
+		}
+		return err
+	}
+}
+
+// TestIntegration_ShutdownDuringPendingReclaim verifies that cancelling the
+// context or calling Close while a pending message is being reclaimed does
+// not panic with "send on closed channel", that the event channel is
+// eventually closed, and that Close returns once the workers have exited.
+func TestIntegration_ShutdownDuringPendingReclaim(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		closeAdapter bool
+	}{
+		{name: "context cancel", closeAdapter: false},
+		{name: "adapter Close", closeAdapter: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := setupRedis(t)
+			defer client.Close()
+
+			streamName := fmt.Sprintf("test:integration:shutdown-reclaim:%t", tc.closeAdapter)
+			defer cleanupRedis(t, client, streamName)
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			var adapter *StreamAdapter
+			hook := &shutdownDuringClaimHook{
+				triggered: make(chan struct{}),
+				released:  make(chan struct{}),
+				delay:     500 * time.Millisecond,
+				trigger: func() {
+					if tc.closeAdapter && adapter != nil {
+						go adapter.Close()
+					} else {
+						cancel()
+					}
+				},
+			}
+			client.AddHook(hook)
+
+			config := DefaultStreamConfig(streamName, "test-group", "test-consumer")
+			config.RetryTimeout = 200 * time.Millisecond
+			config.ClaimMinIdleTime = 100 * time.Millisecond
+			config.BlockTime = 50 * time.Millisecond
+
+			var err error
+			adapter, err = NewStreamAdapter(client, config)
+			require.NoError(t, err)
+			defer adapter.Close()
+
+			eventChan, err := adapter.Subscribe(ctx)
+			require.NoError(t, err)
+
+			require.NoError(t, adapter.Publish(ctx, events.NewEvent("pending.v1", "x")))
+
+			// First delivery: receive it but neither ACK nor NACK, so the
+			// message stays pending and gets reclaimed by the claim worker.
+			select {
+			case <-eventChan:
+			case <-time.After(10 * time.Second):
+				t.Fatal("timed out waiting for first delivery")
+			}
+
+			// Drain the channel until it closes.
+			drained := make(chan struct{})
+			go func() {
+				for range eventChan {
+				}
+				close(drained)
+			}()
+
+			// Wait until shutdown has been triggered mid-XCLAIM...
+			select {
+			case <-hook.triggered:
+			case <-time.After(15 * time.Second):
+				t.Fatal("timed out waiting for pending message reclaim")
+			}
+
+			// ...then the channel must close cleanly (no panic in the
+			// worker goroutines, which would crash the test binary).
+			select {
+			case <-drained:
+			case <-time.After(15 * time.Second):
+				t.Fatal("event channel did not close after shutdown")
+			}
+
+			// Keep the test binary alive until the delayed XCLAIM reply is
+			// released, so the claim worker's post-reply send attempt
+			// actually executes (and would panic on the unfixed code).
+			select {
+			case <-hook.released:
+			case <-time.After(15 * time.Second):
+				t.Fatal("delayed XCLAIM reply was never released")
+			}
+
+			// Close must return promptly once workers have exited.
+			closeDone := make(chan error, 1)
+			go func() { closeDone <- adapter.Close() }()
+			select {
+			case err := <-closeDone:
+				assert.NoError(t, err)
+			case <-time.After(10 * time.Second):
+				t.Fatal("Close did not return after shutdown completed")
+			}
+		})
+	}
 }
