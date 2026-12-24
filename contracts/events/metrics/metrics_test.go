@@ -19,6 +19,7 @@ func TestNewEventMetrics(t *testing.T) {
 	assert.NotNil(t, metrics.ReceivedTotal)
 	assert.NotNil(t, metrics.ProcessedTotal)
 	assert.NotNil(t, metrics.FailedTotal)
+	assert.NotNil(t, metrics.AckFailedTotal)
 	assert.NotNil(t, metrics.ProcessingDurationSeconds)
 	assert.NotNil(t, metrics.RedisStreamPendingMessages)
 	assert.NotNil(t, metrics.RedisStreamDLQMessages)
