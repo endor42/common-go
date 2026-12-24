@@ -3,11 +3,17 @@ package events
 import (
 	"context"
 	"fmt"
+	"log"
 	"sync"
+	"time"
 
 	"github.com/endor42/common-go/contracts/events/metrics"
 	"github.com/google/uuid"
 )
+
+// defaultAckTimeout bounds ACK/NACK calls so they can still complete when
+// the listener context is cancelled while a handler is in flight.
+const defaultAckTimeout = 5 * time.Second
 
 // Listener listens for events from an adapter and routes them to subscribers.
 //
@@ -167,16 +173,32 @@ func (l *Listener) worker(ctx context.Context, wg *sync.WaitGroup, workerID int)
 
 			// Route event to matching subscribers
 			// (Routing metrics are tracked in router.Route())
+			//
+			// Use a detached context with a short timeout for ACK/NACK so
+			// in-flight handlers that finish during shutdown can still
+			// acknowledge or negatively acknowledge the event.
 			if err := l.router.Route(event); err != nil {
 				// Error already logged in router
 				// Don't ACK the event (adapter will retry if supported)
-				if nackErr := event.Nack(ctx); nackErr != nil {
-					// Log but continue
+				nackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultAckTimeout)
+				nackErr := event.Nack(nackCtx)
+				cancel()
+				if nackErr != nil {
+					log.Printf("events: failed to NACK event %s (id=%s): %v", event.Name, event.ID, nackErr)
+					if l.metrics != nil && l.metrics.AckFailedTotal != nil {
+						l.metrics.AckFailedTotal.WithLabelValues(event.Name, "nack").Inc()
+					}
 				}
 			} else {
 				// Success - ACK the event
-				if ackErr := event.Ack(ctx); ackErr != nil {
-					// Log but continue
+				ackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultAckTimeout)
+				ackErr := event.Ack(ackCtx)
+				cancel()
+				if ackErr != nil {
+					log.Printf("events: failed to ACK event %s (id=%s): %v", event.Name, event.ID, ackErr)
+					if l.metrics != nil && l.metrics.AckFailedTotal != nil {
+						l.metrics.AckFailedTotal.WithLabelValues(event.Name, "ack").Inc()
+					}
 				}
 			}
 		}

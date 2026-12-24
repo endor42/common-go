@@ -687,3 +687,65 @@ func TestIntegration_ShutdownDuringPendingReclaim(t *testing.T) {
 		})
 	}
 }
+
+type slowShutdownSubscriber struct {
+	started chan struct{}
+	delay   time.Duration
+}
+
+func (slowShutdownSubscriber) GetSubscribedEvents() []string { return []string{"slow.v1"} }
+
+func (s slowShutdownSubscriber) Handle(*events.Event) error {
+	s.started <- struct{}{}
+	time.Sleep(s.delay)
+	return nil
+}
+
+// TestIntegration_ListenerAckOnShutdown reproduces issue #55 end-to-end:
+// Listen is cancelled while a handler is running, the handler finishes and
+// returns nil, and the message must be ACKed in Redis before Listen returns.
+func TestIntegration_ListenerAckOnShutdown(t *testing.T) {
+	client := setupRedis(t)
+	defer client.Close()
+
+	streamName := "test:integration:ack-on-shutdown"
+	defer cleanupRedis(t, client, streamName)
+
+	config := DefaultStreamConfig(streamName, "test-group", "test-consumer")
+	config.BlockTime = 50 * time.Millisecond
+	adapter, err := NewStreamAdapter(client, config)
+	require.NoError(t, err)
+	defer adapter.Close()
+
+	listener := events.NewListener(adapter, 1)
+	sub := slowShutdownSubscriber{
+		started: make(chan struct{}, 1),
+		delay:   300 * time.Millisecond,
+	}
+	require.NoError(t, listener.RegisterSubscriber(sub))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- listener.Listen(ctx) }()
+
+	require.NoError(t, adapter.Publish(context.Background(), events.NewEvent("slow.v1", "x")))
+
+	select {
+	case <-sub.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for handler to start")
+	}
+
+	cancel()
+
+	select {
+	case err := <-done:
+		assert.ErrorIs(t, err, context.Canceled)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for Listen to return")
+	}
+
+	pending, err := client.XPending(context.Background(), streamName, config.ConsumerGroup).Result()
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), pending.Count, "successfully handled event must be ACKed before Listen returns")
+}

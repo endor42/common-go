@@ -21,6 +21,7 @@ type EventMetrics struct {
 	ReceivedTotal             *prometheus.CounterVec
 	ProcessedTotal            *prometheus.CounterVec
 	FailedTotal               *prometheus.CounterVec
+	AckFailedTotal            *prometheus.CounterVec
 	ProcessingDurationSeconds *prometheus.HistogramVec
 
 	// Redis adapter metrics
@@ -103,6 +104,15 @@ func NewEventMetricsWithRegistry(registerer prometheus.Registerer) *EventMetrics
 				Help:      "Total number of events that failed processing",
 			},
 			[]string{"event_name", "subscriber", "error_type"},
+		),
+
+		AckFailedTotal: factory.NewCounterVec(
+			prometheus.CounterOpts{
+				Namespace: namespace,
+				Name:      "ack_failed_total",
+				Help:      "Total number of failed event acknowledgments (ack or nack)",
+			},
+			[]string{"event_name", "action"},
 		),
 
 		ProcessingDurationSeconds: factory.NewHistogramVec(
