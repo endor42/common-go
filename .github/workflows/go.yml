@@ -29,3 +29,26 @@ jobs:
       # Note: Integration tests are excluded by default (require -tags=integration)
       # Integration tests need Docker containers and are run separately
       # Examples are excluded as they are main packages, not test packages
+
+  integration-redis:
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+    - uses: actions/checkout@v3
+
+    - name: Set up Go
+      uses: actions/setup-go@v4
+      with:
+        go-version: '1.25'
+
+    - name: Redis Streams integration tests
+      run: go test -tags=integration -v -count=1 -timeout 15m ./contracts/events/adapters/redis/

@@ -24,6 +24,7 @@ func TestNewEventMetrics(t *testing.T) {
 	assert.NotNil(t, metrics.RedisStreamDLQMessages)
 	assert.NotNil(t, metrics.RedisStreamRetryTotal)
 	assert.NotNil(t, metrics.RedisStreamDLQMovedTotal)
+	assert.NotNil(t, metrics.RedisStreamDroppedTotal)
 	assert.NotNil(t, metrics.ListenerWorkersActive)
 	assert.NotNil(t, metrics.ListenerQueueDepth)
 }

@@ -307,6 +307,19 @@ rate(events_redis_stream_dlq_moved_total[5m])
 increase(events_redis_stream_dlq_moved_total[1h])
 ```
 
+### events_redis_stream_dropped_total
+
+**Type:** Counter
+**Description:** Total number of messages dropped after exhausting retries when the DLQ is disabled (`DLQEnabled: false`). A non-zero rate means messages are being lost — enable the DLQ or investigate the failures.
+**Labels:**
+- `stream_name` - Redis stream name
+
+**Example:**
+```promql
+# Dropped messages (lost failures)
+increase(events_redis_stream_dropped_total[1h])
+```
+
 ---
 
 ## Example Queries

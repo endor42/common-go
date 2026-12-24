@@ -5,6 +5,8 @@ package redis
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -32,6 +34,24 @@ func cleanupRedis(t *testing.T, client *goredis.Client, streamName string) {
 	ctx := context.Background()
 	client.Del(ctx, streamName)
 	client.Del(ctx, streamName+":dlq")
+}
+
+// dlqLength returns the number of entries in the stream's DLQ stream.
+func dlqLength(ctx context.Context, client *goredis.Client, streamName string) int64 {
+	n, err := client.XLen(ctx, streamName+":dlq").Result()
+	if err != nil {
+		return -1
+	}
+	return n
+}
+
+// pendingCount returns the number of pending entries for the consumer group.
+func pendingCount(ctx context.Context, client *goredis.Client, streamName, consumerGroup string) int64 {
+	pending, err := client.XPending(ctx, streamName, consumerGroup).Result()
+	if err != nil {
+		return -1
+	}
+	return pending.Count
 }
 
 func TestIntegration_PublishAndSubscribe(t *testing.T) {
@@ -297,7 +317,7 @@ func TestIntegration_DLQ(t *testing.T) {
 	// Check DLQ stream
 	dlqMessages, err := client.XRange(ctx, dlqStreamName, "-", "+").Result()
 	require.NoError(t, err)
-	assert.GreaterOrEqual(t, len(dlqMessages), 1, "Should have at least 1 message in DLQ")
+	assert.Equal(t, 1, len(dlqMessages), "Should have exactly 1 message in DLQ")
 
 	if len(dlqMessages) > 0 {
 		t.Logf("DLQ message: %+v", dlqMessages[0].Values)
@@ -309,4 +329,218 @@ func TestIntegration_DLQ(t *testing.T) {
 	pending, err := client.XPending(ctx, streamName, config.ConsumerGroup).Result()
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), pending.Count, "Should have 0 pending messages (moved to DLQ)")
+}
+
+// TestIntegration_DLQ_DeliveryCount verifies an always-NACKed message is
+// delivered exactly MaxRetries+1 times and then dead-lettered, for several
+// MaxRetries values (regression test for issue #53, where the count never
+// exceeded 1 for MaxRetries >= 2).
+func TestIntegration_DLQ_DeliveryCount(t *testing.T) {
+	client := setupRedis(t)
+	defer client.Close()
+
+	for _, maxRetries := range []int{1, 2, 3} {
+		t.Run(fmt.Sprintf("MaxRetries=%d", maxRetries), func(t *testing.T) {
+			streamName := fmt.Sprintf("test:integration:dlq-count:%d", maxRetries)
+			defer cleanupRedis(t, client, streamName)
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			config := DefaultStreamConfig(streamName, "test-group", "test-consumer")
+			config.MaxRetries = maxRetries
+			config.RetryTimeout = 200 * time.Millisecond
+			config.ClaimMinIdleTime = 100 * time.Millisecond
+			config.BlockTime = 50 * time.Millisecond
+
+			adapter, err := NewStreamAdapter(client, config)
+			require.NoError(t, err)
+			defer adapter.Close()
+
+			eventChan, err := adapter.Subscribe(ctx)
+			require.NoError(t, err)
+
+			require.NoError(t, adapter.Publish(ctx, events.NewEvent("poison.v1", "x")))
+
+			deliveries := 0
+			deadLettered := false
+			timeout := time.After(15 * time.Second)
+			poll := time.NewTicker(50 * time.Millisecond)
+			defer poll.Stop()
+
+			for !deadLettered {
+				select {
+				case received := <-eventChan:
+					deliveries++
+					require.NoError(t, received.Nack(ctx))
+				case <-poll.C:
+					deadLettered = dlqLength(ctx, client, streamName) == 1
+				case <-timeout:
+					t.Fatalf("timed out waiting for DLQ: deliveries=%d dlq=%d",
+						deliveries, dlqLength(ctx, client, streamName))
+				}
+			}
+
+			// Grace period to catch any deliveries beyond dead-lettering.
+			grace := time.NewTimer(500 * time.Millisecond)
+			defer grace.Stop()
+			graceDone := false
+			for !graceDone {
+				select {
+				case received := <-eventChan:
+					deliveries++
+					_ = received.Nack(ctx)
+				case <-grace.C:
+					graceDone = true
+				}
+			}
+
+			assert.Equal(t, maxRetries+1, deliveries,
+				"message should be delivered MaxRetries+1 times before dead-lettering")
+			assert.Equal(t, int64(1), dlqLength(ctx, client, streamName))
+			require.Eventually(t, func() bool {
+				return pendingCount(ctx, client, streamName, config.ConsumerGroup) == 0
+			}, 5*time.Second, 50*time.Millisecond, "message should not remain pending after dead-lettering")
+		})
+	}
+}
+
+// TestIntegration_AbandonedDeadLetteredWithoutNack verifies a message whose
+// consumer never ACKs or NACKs (e.g. it crashed or panicked on every
+// delivery) is still bounded: delivered MaxRetries+1 times, then
+// dead-lettered by the claim loop.
+func TestIntegration_AbandonedDeadLetteredWithoutNack(t *testing.T) {
+	client := setupRedis(t)
+	defer client.Close()
+
+	streamName := "test:integration:dlq-abandoned"
+	defer cleanupRedis(t, client, streamName)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	config := DefaultStreamConfig(streamName, "test-group", "test-consumer")
+	config.MaxRetries = 2
+	config.RetryTimeout = 200 * time.Millisecond
+	config.ClaimMinIdleTime = 100 * time.Millisecond
+	config.BlockTime = 50 * time.Millisecond
+
+	adapter, err := NewStreamAdapter(client, config)
+	require.NoError(t, err)
+	defer adapter.Close()
+
+	eventChan, err := adapter.Subscribe(ctx)
+	require.NoError(t, err)
+
+	require.NoError(t, adapter.Publish(ctx, events.NewEvent("poison.v1", "x")))
+
+	deliveries := 0
+	deadLettered := false
+	timeout := time.After(15 * time.Second)
+	poll := time.NewTicker(50 * time.Millisecond)
+	defer poll.Stop()
+
+	for !deadLettered {
+		select {
+		case <-eventChan:
+			deliveries++
+			// Deliberately neither ACK nor NACK.
+		case <-poll.C:
+			deadLettered = dlqLength(ctx, client, streamName) == 1
+		case <-timeout:
+			t.Fatalf("timed out waiting for DLQ: deliveries=%d dlq=%d",
+				deliveries, dlqLength(ctx, client, streamName))
+		}
+	}
+
+	// Grace period to catch any deliveries beyond dead-lettering.
+	grace := time.NewTimer(500 * time.Millisecond)
+	defer grace.Stop()
+	graceDone := false
+	for !graceDone {
+		select {
+		case <-eventChan:
+			deliveries++
+		case <-grace.C:
+			graceDone = true
+		}
+	}
+
+	assert.Equal(t, config.MaxRetries+1, deliveries,
+		"abandoned message should be delivered MaxRetries+1 times before dead-lettering")
+	assert.Equal(t, int64(1), dlqLength(ctx, client, streamName))
+	require.Eventually(t, func() bool {
+		return pendingCount(ctx, client, streamName, config.ConsumerGroup) == 0
+	}, 5*time.Second, 50*time.Millisecond, "message should not remain pending after dead-lettering")
+}
+
+// TestIntegration_StuckPendingDoesNotStarveOthers verifies that a full
+// first page of always-failing pending messages does not prevent redelivery
+// of a later, abandoned pending message (BatchSize smaller than the number
+// of pending entries).
+func TestIntegration_StuckPendingDoesNotStarveOthers(t *testing.T) {
+	client := setupRedis(t)
+	defer client.Close()
+
+	streamName := "test:integration:pending-starvation"
+	defer cleanupRedis(t, client, streamName)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	config := DefaultStreamConfig(streamName, "test-group", "test-consumer")
+	config.MaxRetries = 2
+	config.RetryTimeout = 200 * time.Millisecond
+	config.ClaimMinIdleTime = 100 * time.Millisecond
+	config.BlockTime = 50 * time.Millisecond
+	config.BatchSize = 2
+
+	adapter, err := NewStreamAdapter(client, config)
+	require.NoError(t, err)
+	defer adapter.Close()
+
+	eventChan, err := adapter.Subscribe(ctx)
+	require.NoError(t, err)
+
+	for _, name := range []string{"poison.one.v1", "poison.two.v1", "abandoned.v1"} {
+		require.NoError(t, adapter.Publish(ctx, events.NewEvent(name, "x")))
+	}
+
+	seen := map[string]int{}
+	abandonedAcked := false
+	finished := false
+	timeout := time.After(15 * time.Second)
+	poll := time.NewTicker(50 * time.Millisecond)
+	defer poll.Stop()
+
+	for !finished {
+		select {
+		case received := <-eventChan:
+			seen[received.Name]++
+			switch {
+			case strings.HasPrefix(received.Name, "poison"):
+				require.NoError(t, received.Nack(ctx))
+			case received.Name == "abandoned.v1" && seen[received.Name] >= 2:
+				require.NoError(t, received.Ack(ctx))
+				abandonedAcked = true
+			default:
+				// First delivery of abandoned.v1: neither ACK nor NACK,
+				// as if the consumer crashed after receiving it.
+			}
+		case <-poll.C:
+			finished = abandonedAcked && dlqLength(ctx, client, streamName) == 2
+		case <-timeout:
+			t.Fatalf("timed out: abandonedAcked=%v seen=%v dlq=%d",
+				abandonedAcked, seen, dlqLength(ctx, client, streamName))
+		}
+	}
+
+	assert.True(t, abandonedAcked, "abandoned message should have been redelivered and ACKed")
+	assert.Equal(t, 2, seen["abandoned.v1"])
+	assert.Equal(t, 3, seen["poison.one.v1"], "poison message should drain to DLQ after MaxRetries+1 deliveries")
+	assert.Equal(t, 3, seen["poison.two.v1"], "poison message should drain to DLQ after MaxRetries+1 deliveries")
+	require.Eventually(t, func() bool {
+		return pendingCount(ctx, client, streamName, config.ConsumerGroup) == 0
+	}, 5*time.Second, 50*time.Millisecond, "no messages should remain pending")
+	assert.Equal(t, int64(2), dlqLength(ctx, client, streamName))
 }
