@@ -2,12 +2,27 @@ package redis
 
 import (
 	"context"
+	"errors"
+	"net"
 	"testing"
 
 	"github.com/endor42/common-go/contracts/events"
 	goredis "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 )
+
+// failingRedisClient returns a Redis client whose dialer always fails, so
+// tests asserting Redis errors are deterministic whether or not a real
+// Redis happens to be running on localhost:6379.
+func failingRedisClient() *goredis.Client {
+	return goredis.NewClient(&goredis.Options{
+		Addr:       "localhost:6379",
+		MaxRetries: -1,
+		Dialer: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return nil, errors.New("dial disabled in test")
+		},
+	})
+}
 
 func TestNewStreamAdapter_NilClient(t *testing.T) {
 	config := DefaultStreamConfig("events", "group", "consumer")
@@ -206,7 +221,7 @@ func TestStreamAdapter_processMessage_InvalidFormat(t *testing.T) {
 		},
 	}
 
-	event, err := adapter.processMessage(context.Background(), message)
+	event, err := adapter.processMessage(context.Background(), message, 0)
 
 	assert.Error(t, err)
 	assert.Nil(t, event)
@@ -223,7 +238,7 @@ func TestStreamAdapter_processMessage_InvalidJSON(t *testing.T) {
 		},
 	}
 
-	event, err := adapter.processMessage(context.Background(), message)
+	event, err := adapter.processMessage(context.Background(), message, 0)
 
 	assert.Error(t, err)
 	assert.Nil(t, event)
@@ -255,7 +270,7 @@ func TestStreamAdapter_processMessage_Success(t *testing.T) {
 	}
 
 	// Process message
-	event, err := adapter.processMessage(context.Background(), message)
+	event, err := adapter.processMessage(context.Background(), message, 0)
 
 	assert.NoError(t, err)
 	assert.NotNil(t, event)
@@ -290,9 +305,8 @@ func TestStreamAdapter_nackMessage(t *testing.T) {
 }
 
 func TestStreamAdapter_nackMessage_MaxRetriesExceeded(t *testing.T) {
-	client := goredis.NewClient(&goredis.Options{
-		Addr: "localhost:6379",
-	})
+	client := failingRedisClient()
+	defer client.Close()
 
 	adapter := &StreamAdapter{
 		config: StreamConfig{
@@ -305,11 +319,103 @@ func TestStreamAdapter_nackMessage_MaxRetriesExceeded(t *testing.T) {
 		client: client,
 	}
 
-	// NACK with retry count >= max retries (DLQ disabled)
-	// Should ACK the message to remove it
+	// NACK with retry count >= max retries (DLQ disabled): the exhausted
+	// path tries to ACK the message to drop it, which fails against the
+	// unreachable Redis. The failing dialer makes this deterministic
+	// whether or not a real Redis is running on localhost:6379.
 	err := adapter.nackMessage(context.Background(), "123-0", 5)
+	assert.Error(t, err)
 
-	// Will error because Redis isn't running, but that's expected
-	// The important thing is the logic path is correct
-	assert.Error(t, err) // Expected because no real Redis
+	// With the DLQ enabled, the exhausted path first tries to move the
+	// message to the DLQ and surfaces that error without ACKing.
+	adapter.config.DLQEnabled = true
+	err = adapter.nackMessage(context.Background(), "123-0", 5)
+	assert.Error(t, err)
+}
+
+// Regression test for the stuck retry count (issue #53): the retry count
+// used by NACK must come from the caller (the Redis pending entries list
+// delivery count), not from the immutable "retry_count" stream field.
+func TestStreamAdapter_processMessage_NackUsesProvidedRetryCount(t *testing.T) {
+	client := failingRedisClient()
+	defer client.Close()
+
+	adapter := &StreamAdapter{
+		config: StreamConfig{
+			StreamName:    "test-stream",
+			ConsumerGroup: "test-group",
+			ConsumerName:  "test-consumer",
+			MaxRetries:    5,
+			DLQEnabled:    false,
+		},
+		client: client,
+	}
+
+	data, err := adapter.serializeEvent(events.NewEvent("test.v1", nil))
+	assert.NoError(t, err)
+
+	tests := []struct {
+		name       string
+		fieldValue string // value of the immutable stream-entry field
+		retryCount int    // authoritative count passed to processMessage
+		wantErr    bool   // whether Nack should attempt (and fail) to ACK
+	}{
+		{
+			name:       "stream field says 99 but this is the first delivery",
+			fieldValue: "99",
+			retryCount: 0,
+			wantErr:    false, // NACK is a no-op below MaxRetries
+		},
+		{
+			name:       "stream field says 0 but retries are exhausted",
+			fieldValue: "0",
+			retryCount: 5,
+			wantErr:    true, // exhausted path attempts XACK against failing dialer
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			message := goredis.XMessage{
+				ID: "123-0",
+				Values: map[string]interface{}{
+					"event":       data,
+					"retry_count": tt.fieldValue,
+				},
+			}
+
+			event, err := adapter.processMessage(context.Background(), message, tt.retryCount)
+			assert.NoError(t, err)
+			assert.NotNil(t, event)
+
+			err = event.Nack(context.Background())
+			if tt.wantErr {
+				assert.Error(t, err)
+			} else {
+				assert.NoError(t, err)
+			}
+		})
+	}
+}
+
+func TestNextPendingStart(t *testing.T) {
+	tests := []struct {
+		name string
+		id   string
+		want string
+	}{
+		{name: "increments sequence", id: "1710000000000-3", want: "1710000000000-4"},
+		{name: "zero id", id: "0-0", want: "0-1"},
+		{name: "sequence overflow rolls into milliseconds", id: "1710000000000-281474976710655", want: "1710000000001-0"},
+		{name: "missing separator", id: "123", want: ""},
+		{name: "non-numeric milliseconds", id: "abc-1", want: ""},
+		{name: "non-numeric sequence", id: "123-x", want: ""},
+		{name: "empty", id: "", want: ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, nextPendingStart(tt.id))
+		})
+	}
 }

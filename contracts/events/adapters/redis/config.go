@@ -22,7 +22,11 @@ type StreamConfig struct {
 	ConsumerName string
 
 	// MaxRetries is the maximum number of retry attempts for a message.
-	// After this many retries, the message is moved to the DLQ.
+	// A message is delivered at most MaxRetries+1 times in total (the first
+	// delivery plus MaxRetries redeliveries). If it still has not been ACKed
+	// after that, it is moved to the DLQ (or dropped when DLQEnabled is
+	// false). The count is tracked by Redis's pending entries list delivery
+	// count, so it also applies when a consumer crashes before ACK/NACK.
 	// Default: 5
 	MaxRetries int
 
@@ -47,7 +51,11 @@ type StreamConfig struct {
 	BatchSize int64
 
 	// DLQEnabled enables the Dead Letter Queue for failed messages.
-	// Default: true
+	// When false, a message that exhausts its retries is ACKed and dropped
+	// (counted in the events_redis_stream_dropped_total metric) instead of
+	// being dead-lettered. Note that a hand-built StreamConfig has the Go
+	// zero value false here; use DefaultStreamConfig to get true.
+	// Default: true (via DefaultStreamConfig)
 	DLQEnabled bool
 
 	// DLQStreamName is the stream name for the Dead Letter Queue.
@@ -99,7 +107,9 @@ func (c *StreamConfig) Validate() error {
 	// The default in DefaultStreamConfig is true, but if someone
 	// creates a config manually, it defaults to false (Go zero value)
 	// We'll document that users should use DefaultStreamConfig or
-	// explicitly set DLQEnabled if they want it enabled
+	// explicitly set DLQEnabled if they want it enabled. With it false,
+	// messages that exhaust MaxRetries are dropped (see the
+	// events_redis_stream_dropped_total metric) rather than dead-lettered.
 
 	return nil
 }

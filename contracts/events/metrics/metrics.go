@@ -28,6 +28,7 @@ type EventMetrics struct {
 	RedisStreamDLQMessages     *prometheus.GaugeVec
 	RedisStreamRetryTotal      *prometheus.CounterVec
 	RedisStreamDLQMovedTotal   *prometheus.CounterVec
+	RedisStreamDroppedTotal    *prometheus.CounterVec
 
 	// Worker pool metrics
 	ListenerWorkersActive *prometheus.GaugeVec
@@ -151,6 +152,16 @@ func NewEventMetricsWithRegistry(registerer prometheus.Registerer) *EventMetrics
 				Subsystem: "redis",
 				Name:      "stream_dlq_moved_total",
 				Help:      "Total number of messages moved to DLQ",
+			},
+			[]string{"stream_name"},
+		),
+
+		RedisStreamDroppedTotal: factory.NewCounterVec(
+			prometheus.CounterOpts{
+				Namespace: namespace,
+				Subsystem: "redis",
+				Name:      "stream_dropped_total",
+				Help:      "Total number of messages dropped after exhausting retries with the DLQ disabled",
 			},
 			[]string{"stream_name"},
 		),
