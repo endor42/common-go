@@ -52,3 +52,6 @@ jobs:
 
     - name: Redis Streams integration tests
       run: go test -tags=integration -v -count=1 -timeout 15m ./contracts/events/adapters/redis/
+
+    - name: Shutdown-during-reclaim test (race detector)
+      run: go test -race -tags=integration -v -count=1 -timeout 15m -run TestIntegration_ShutdownDuringPendingReclaim ./contracts/events/adapters/redis/
